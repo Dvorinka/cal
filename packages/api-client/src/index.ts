@@ -97,8 +97,6 @@ export interface Settings {
   defaultRate?: number;
   /** Read-only token behind the calendar subscribe link. */
   widgetToken: string;
-  /** Feature modules on/off; absent key = enabled. */
-  modules?: Record<string, boolean>;
   /** Calendar view fresh devices open on; per-device last-used view still wins. */
   defaultView?: "month" | "week" | "day";
   /** Active workspace id; undefined/"none"/"" semantics handled client-side. */
@@ -404,9 +402,6 @@ export class CalApi {
   }
   async createWorkspace(input: { name: string; color?: string; icon?: string }): Promise<Workspace> {
     return this.request("/workspaces", { method: "POST", body: input });
-  }
-  async updateWorkspace(id: string, patch: { name?: string; color?: string; icon?: string; position?: number }): Promise<void> {
-    return this.request(`/workspaces/${id}`, { method: "PATCH", body: patch });
   }
   async deleteWorkspace(id: string): Promise<void> {
     return this.request(`/workspaces/${id}`, { method: "DELETE" });

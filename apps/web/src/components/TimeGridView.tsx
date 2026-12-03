@@ -11,7 +11,6 @@ import {
   type CalendarView,
   type WeekStartPref,
 } from "../lib/date";
-import { usePlanner } from "../stores/planner";
 import { useUi } from "../stores/ui";
 import { EntryChip } from "./EntryChip";
 
@@ -64,7 +63,6 @@ export function TimeGridView({ view, anchor, entries, holidays, weekStart, onMov
   const openCreate = useUi((state) => state.openCreate);
   const openEdit = useUi((state) => state.openEdit);
   const setContextMenu = useUi((state) => state.setContextMenu);
-  const updateEntry = usePlanner((state) => state.updateEntry);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(() => new Date());
   const today = todayIso();

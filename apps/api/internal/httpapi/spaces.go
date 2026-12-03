@@ -1,6 +1,6 @@
 package httpapi
 
-// Phase 8 surface: workspaces, feature modules, dashboard aggregation,
+// Phase 8 surface: workspaces, dashboard aggregation,
 // file tags, time-entry create/edit (solidtime parity), saved filters,
 // link-preview refresh, entry dependencies.
 

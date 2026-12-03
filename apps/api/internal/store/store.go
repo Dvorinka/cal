@@ -71,18 +71,16 @@ func (e *Entry) scan(row interface{ Scan(...any) error }) error {
 }
 
 type Settings struct {
-	Country      string   `json:"country"`
-	ShowHolidays bool     `json:"showHolidays"`
-	Theme        string   `json:"theme"`
-	WeekStart    string   `json:"weekStart"`
-	Accent       string   `json:"accent"`
-	Timezone     string   `json:"timezone"`
-	DigestTime   string   `json:"digestTime"` // "HH:MM" or ""
-	DefaultRate  *float64 `json:"defaultRate,omitempty"`
-	WidgetToken  string   `json:"widgetToken"`
-	// Modules gates feature areas; absent key = enabled.
-	Modules         map[string]bool `json:"modules,omitempty"`
-	ActiveWorkspace *string         `json:"activeWorkspace,omitempty"`
+	Country         string   `json:"country"`
+	ShowHolidays    bool     `json:"showHolidays"`
+	Theme           string   `json:"theme"`
+	WeekStart       string   `json:"weekStart"`
+	Accent          string   `json:"accent"`
+	Timezone        string   `json:"timezone"`
+	DigestTime      string   `json:"digestTime"` // "HH:MM" or ""
+	DefaultRate     *float64 `json:"defaultRate,omitempty"`
+	WidgetToken     string   `json:"widgetToken"`
+	ActiveWorkspace *string  `json:"activeWorkspace,omitempty"`
 	// DefaultView is the calendar view fresh devices open on; a device's own
 	// last-used view (localStorage) still wins once set.
 	DefaultView string `json:"defaultView"`
@@ -648,11 +646,11 @@ func (s *Store) entryTx(ctx context.Context, tx pgx.Tx, userID, id string) (Entr
 }
 
 const settingsCols = `country, show_holidays, theme, week_start, accent, timezone,
-	coalesce(to_char(digest_time,'HH24:MI'), ''), widget_token, default_rate, modules, active_workspace::text, default_view`
+	coalesce(to_char(digest_time,'HH24:MI'), ''), widget_token, default_rate, active_workspace::text, default_view`
 
 func (st *Settings) scan(row interface{ Scan(...any) error }) error {
 	return row.Scan(&st.Country, &st.ShowHolidays, &st.Theme, &st.WeekStart, &st.Accent, &st.Timezone,
-		&st.DigestTime, &st.WidgetToken, &st.DefaultRate, &st.Modules, &st.ActiveWorkspace, &st.DefaultView)
+		&st.DigestTime, &st.WidgetToken, &st.DefaultRate, &st.ActiveWorkspace, &st.DefaultView)
 }
 
 func (s *Store) Settings(ctx context.Context, userID string) (Settings, error) {
@@ -664,8 +662,8 @@ func (s *Store) Settings(ctx context.Context, userID string) (Settings, error) {
 func (s *Store) UpdateSettings(ctx context.Context, userID string, settings Settings) (Settings, error) {
 	var out Settings
 	err := out.scan(s.db.QueryRow(ctx, `
-		INSERT INTO settings (user_id, country, show_holidays, theme, week_start, accent, timezone, digest_time, default_rate, modules, active_workspace, default_view)
-		VALUES ($1, $2, $3, $4, $5, $6, coalesce(nullif($7, ''), 'UTC'), nullif($8, '')::time, $9, coalesce($10::jsonb, '{}'::jsonb), $11::uuid, coalesce(nullif($12, ''), 'month'))
+		INSERT INTO settings (user_id, country, show_holidays, theme, week_start, accent, timezone, digest_time, default_rate, active_workspace, default_view)
+		VALUES ($1, $2, $3, $4, $5, $6, coalesce(nullif($7, ''), 'UTC'), nullif($8, '')::time, $9, $10::uuid, coalesce(nullif($11, ''), 'month'))
 		ON CONFLICT (user_id) DO UPDATE
 		SET country = EXCLUDED.country,
 		    show_holidays = EXCLUDED.show_holidays,
@@ -675,11 +673,10 @@ func (s *Store) UpdateSettings(ctx context.Context, userID string, settings Sett
 		    timezone = EXCLUDED.timezone,
 		    digest_time = EXCLUDED.digest_time,
 		    default_rate = EXCLUDED.default_rate,
-		    modules = EXCLUDED.modules,
 		    active_workspace = EXCLUDED.active_workspace,
 		    default_view = EXCLUDED.default_view
 		RETURNING `+settingsCols,
-		userID, settings.Country, settings.ShowHolidays, settings.Theme, settings.WeekStart, settings.Accent, settings.Timezone, settings.DigestTime, settings.DefaultRate, settings.Modules, settings.ActiveWorkspace, settings.DefaultView))
+		userID, settings.Country, settings.ShowHolidays, settings.Theme, settings.WeekStart, settings.Accent, settings.Timezone, settings.DigestTime, settings.DefaultRate, settings.ActiveWorkspace, settings.DefaultView))
 	return out, err
 }
 

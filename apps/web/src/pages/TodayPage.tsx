@@ -34,7 +34,6 @@ export function TodayPage() {
   const createEntry = usePlanner((state) => state.createEntry);
   const api = usePlanner((state) => state.api);
   const toast = usePlanner((state) => state.toast);
-  const settings = usePlanner((state) => state.settings);
   const openCreate = useUi((state) => state.openCreate);
   const openEdit = useUi((state) => state.openEdit);
   const selectDate = useUi((state) => state.selectDate);

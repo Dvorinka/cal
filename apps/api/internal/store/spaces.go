@@ -1,6 +1,6 @@
 package store
 
-// Workspaces, feature modules, time-entry editing/tags, file tags,
+// Workspaces, time-entry editing/tags, file tags,
 // saved filters, entry dependencies, mail accounts, dashboard stats.
 //
 // Workspace model: entries/files/boards/time_entries carry a nullable

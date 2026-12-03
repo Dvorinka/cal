@@ -109,7 +109,3 @@ export function formatTime(time: string): string {
   date.setHours(hours, minutes, 0, 0);
   return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
-
-export function sameDay(a: Date, b: Date): boolean {
-  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
-}

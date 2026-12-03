@@ -2,7 +2,7 @@ import type { Entry, Holiday } from "@cal/api-client";
 import { Plus, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { draggedEntryId, dropTargetProps } from "../lib/dnd";
-import { formatDayTitle, formatTime, iso, monthMatrix, timeToMinutes, todayIso, weekdayNames, type WeekStartPref } from "../lib/date";
+import { formatDayTitle, iso, monthMatrix, timeToMinutes, todayIso, weekdayNames, type WeekStartPref } from "../lib/date";
 import { useUi } from "../stores/ui";
 import { EntryChip } from "./EntryChip";
 

@@ -1,5 +1,4 @@
 import { CalendarDays } from "lucide-react";
-import { moduleForPath, moduleOn } from "./lib/modules";
 import { Suspense, lazy, useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { AuthPanel } from "./components/AuthPanel";
@@ -120,17 +119,17 @@ function Shell() {
           <Routes>
             <Route path="/" element={<CalendarPage />} />
             <Route path="/today" element={<TodayPage />} />
-            <Route path="/tasks" element={<Gated><TasksPage /></Gated>} />
-            <Route path="/habits" element={<Gated><HabitsPage /></Gated>} />
+            <Route path="/tasks" element={<TasksPage />} />
+            <Route path="/habits" element={<HabitsPage />} />
             <Route path="/review" element={<ReviewPage />} />
-            <Route path="/notes" element={<Gated><NotesPage /></Gated>} />
-            <Route path="/files" element={<Gated><FilesPage /></Gated>} />
-            <Route path="/boards" element={<Gated><BoardsPage /></Gated>} />
-            <Route path="/boards/:boardId" element={<Gated><BoardsPage /></Gated>} />
+            <Route path="/notes" element={<NotesPage />} />
+            <Route path="/files" element={<FilesPage />} />
+            <Route path="/boards" element={<BoardsPage />} />
+            <Route path="/boards/:boardId" element={<BoardsPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/trash" element={<TrashPage />} />
-            <Route path="/tags" element={<Gated><TagsPage /></Gated>} />
-            <Route path="/time" element={<Gated><TimePage /></Gated>} />
+            <Route path="/tags" element={<TagsPage />} />
+            <Route path="/time" element={<TimePage />} />
             <Route path="/share" element={<ShareTarget />} />
             <Route path="/entry/:id" element={<EntryDeepLink />} />
             <Route path="*" element={<Navigate to="/" replace />} />
@@ -144,16 +143,6 @@ function Shell() {
       <Toasts />
     </main>
   );
-}
-
-// Gated bounces a disabled module's route back to the calendar — the page
-// isn't just hidden in nav, it's unreachable.
-function Gated({ children }: { children: React.ReactNode }) {
-  const settings = usePlanner((s) => s.settings);
-  const location = useLocation();
-  const mod = moduleForPath(location.pathname);
-  if (mod && !moduleOn(settings, mod)) return <Navigate to="/" replace />;
-  return <>{children}</>;
 }
 
 // ShareTarget receives PWA share_target GETs (?title=&text=&url=) and opens

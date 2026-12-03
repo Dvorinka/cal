@@ -4,7 +4,7 @@
 
 import type { Board, BoardColumn, Entry } from "@cal/api-client";
 import { Check, ListOrdered, Plus, Trash2, Kanban } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { PageHeader } from "../components/PageHeader";
 import { formatDayShort, todayIso } from "../lib/date";

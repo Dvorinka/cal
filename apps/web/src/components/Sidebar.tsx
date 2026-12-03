@@ -3,7 +3,6 @@ import { TimerPill } from "./TimerPill";
 import { useEffect, useMemo, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { addMonths, fromIso, iso, monthMatrix, todayIso, weekdayNames, type WeekStartPref } from "../lib/date";
-import { moduleOn, type ModuleKey } from "../lib/modules";
 import { usePlanner } from "../stores/planner";
 import { useUi } from "../stores/ui";
 
@@ -13,7 +12,7 @@ const FILTERS = [
   { type: "note", label: "Notes", color: "var(--c-sky)" },
 ] as const;
 
-type NavItem = { to: string; label: string; icon: typeof Sun; end?: boolean; module?: ModuleKey };
+type NavItem = { to: string; label: string; icon: typeof Sun; end?: boolean };
 
 const GROUPS: { label: string; items: NavItem[] }[] = [
   {
@@ -21,18 +20,18 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
     items: [
       { to: "/today", label: "Today", icon: Sun },
       { to: "/", label: "Calendar", icon: CalendarDays, end: true },
-      { to: "/tasks", label: "Tasks", icon: ListChecks, module: "tasks" },
-      { to: "/habits", label: "Habits", icon: Flame, module: "tasks" },
-      { to: "/boards", label: "Boards", icon: Kanban, module: "boards" },
-      { to: "/time", label: "Time", icon: TimerIcon, module: "time" },
+      { to: "/tasks", label: "Tasks", icon: ListChecks },
+      { to: "/habits", label: "Habits", icon: Flame },
+      { to: "/boards", label: "Boards", icon: Kanban },
+      { to: "/time", label: "Time", icon: TimerIcon },
     ],
   },
   {
     label: "Library",
     items: [
-      { to: "/notes", label: "Notes", icon: StickyNote, module: "notes" },
-      { to: "/files", label: "Files", icon: FolderOpen, module: "files" },
-      { to: "/tags", label: "Tags", icon: Hash, module: "tags" },
+      { to: "/notes", label: "Notes", icon: StickyNote },
+      { to: "/files", label: "Files", icon: FolderOpen },
+      { to: "/tags", label: "Tags", icon: Hash },
     ],
   },
 ];
@@ -202,27 +201,23 @@ export function Sidebar() {
 
         <div className="side-scroll">
         <nav className="side-nav" aria-label="Primary">
-          {GROUPS.map((group) => {
-            const items = group.items.filter((item) => !item.module || moduleOn(settings, item.module));
-            if (items.length === 0) return null;
-            return (
-              <div key={group.label} className="side-group">
-                <div className="side-label">{group.label}</div>
-                {items.map(({ to, label, icon: Icon, end }) => (
-                  <NavLink
-                    key={to}
-                    to={to}
-                    end={end}
-                    className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
-                    onClick={closeSidebar}
-                  >
-                    <Icon size={15} />
-                    {label}
-                  </NavLink>
-                ))}
-              </div>
-            );
-          })}
+          {GROUPS.map((group) => (
+            <div key={group.label} className="side-group">
+              <div className="side-label">{group.label}</div>
+              {group.items.map(({ to, label, icon: Icon, end }) => (
+                <NavLink
+                  key={to}
+                  to={to}
+                  end={end}
+                  className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
+                  onClick={closeSidebar}
+                >
+                  <Icon size={15} />
+                  {label}
+                </NavLink>
+              ))}
+            </div>
+          ))}
         </nav>
 
         <div className="side-label">Lists</div>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Entry } from "@cal/api-client";
-import { allTags, groupTasks, linkDomain } from "./entries";
+import { allTags, groupTasks } from "./entries";
 
 function task(partial: Partial<Entry>): Entry {
   return {
@@ -51,13 +51,5 @@ describe("allTags", () => {
       task({ tags: ["errand"] }),
     ];
     expect(allTags(entries)).toEqual(["work", "errand", "home"]);
-  });
-});
-
-describe("linkDomain", () => {
-  it("strips protocol and www", () => {
-    expect(linkDomain("https://www.linear.app/issues")).toBe("linear.app");
-    expect(linkDomain("not a url")).toBe("");
-    expect(linkDomain(undefined)).toBe("");
   });
 });

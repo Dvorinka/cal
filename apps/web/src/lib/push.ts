@@ -3,9 +3,6 @@
 
 import type { CalApi } from "@cal/api-client";
 
-function b64encode(buf: ArrayBuffer): string {
-  return btoa(String.fromCharCode(...new Uint8Array(buf)));
-}
 
 export async function enablePush(api: CalApi): Promise<boolean> {
   if (!("serviceWorker" in navigator) || typeof PushManager === "undefined") return false;

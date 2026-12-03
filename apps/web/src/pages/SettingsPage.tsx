@@ -1,32 +1,27 @@
 import type { Accent, AdminConfig, RestorePreview, SessionInfo, User } from "@cal/api-client";
-import { Bell, BellOff, Copy, Download, FileText, LogOut, Plus, RefreshCw, Trash2, Upload, Users } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Bell, BellOff, CalendarDays, Copy, Database, Download, FileText, LayoutGrid, LogOut, Plus, RefreshCw, SlidersHorizontal, Trash2, Upload, UserRound, Users } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { PageHeader } from "../components/PageHeader";
-import { MODULES, moduleOn } from "../lib/modules";
 import { disablePush, enablePush, pushEnabled } from "../lib/push";
 import { reportErr, usePlanner } from "../stores/planner";
 
 const timezones: string[] = (() => {
   const zones: string[] = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
   const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return local && !zones.includes(local) ? [local, ...zones] : zones;
+  // The browser's list omits UTC, which is the server default.
+  return [...new Set(["UTC", local, ...zones].filter(Boolean))];
 })();
 
-const SECTIONS: { id: string; label: string; admin?: boolean }[] = [
-  { id: "set-appearance", label: "Appearance" },
-  { id: "set-general", label: "General" },
-  { id: "set-workspaces", label: "Workspaces" },
-  { id: "set-modules", label: "Modules" },
-  { id: "set-calendars", label: "Calendars" },
-  { id: "set-holidays", label: "Holidays" },
-  { id: "set-notifications", label: "Notifications" },
-  { id: "set-subscribe", label: "Subscribe" },
-  { id: "set-data", label: "Data" },
-  { id: "set-account", label: "Account" },
-  { id: "set-security", label: "Security" },
-  { id: "set-users", label: "Users", admin: true },
-];
+const TABS = [
+  { id: "general", label: "General", icon: SlidersHorizontal },
+  { id: "workspaces", label: "Workspaces", icon: LayoutGrid },
+  { id: "calendars", label: "Calendars", icon: CalendarDays },
+  { id: "notifications", label: "Notifications", icon: Bell },
+  { id: "data", label: "Data", icon: Database },
+  { id: "account", label: "Account", icon: UserRound },
+  { id: "users", label: "Users", icon: Users, admin: true },
+] as const;
 
 const ACCENTS: { value: Accent; label: string }[] = [
   { value: "green", label: "Forest" },
@@ -92,12 +87,6 @@ export function SettingsPage() {
   }, [loadEntries, loadAccounts, api]);
 
   useEffect(() => {
-    const id = route.hash.replace("#", "");
-    if (!id) return;
-    document.getElementById(id)?.scrollIntoView({ block: "start" });
-  }, [route.hash]);
-
-  useEffect(() => {
     if (!user?.isAdmin) return;
     void api.adminUsers().then(setAdminUsers).catch(reportErr("Could not load users"));
     void api.adminConfig().then(setAdminCfg).catch(reportErr("Could not load access settings"));
@@ -145,6 +134,15 @@ export function SettingsPage() {
     }
     return counts;
   }, [entries]);
+
+  const tabs = TABS.filter((t) => !("admin" in t) || user?.isAdmin);
+  // The tab lives in the URL hash, so reload and back keep the place.
+  const tab = tabs.find((t) => t.id === route.hash.slice(1))?.id ?? "general";
+
+  // On narrow screens the tabs scroll sideways; keep the current one in view.
+  useEffect(() => {
+    document.querySelector(".set-nav a.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [tab]);
 
   const set = (patch: Partial<typeof settings>) => void updateSettings({ ...settings, ...patch });
 
@@ -213,6 +211,22 @@ export function SettingsPage() {
     }
   }
 
+  function togglePush() {
+    const { api } = usePlanner.getState();
+    if (pushOn) {
+      void disablePush(api)
+        .then(() => setPushOn(false))
+        .catch(() => toast("Could not disable push"));
+      return;
+    }
+    void enablePush(api)
+      .then((ok) => {
+        setPushOn(ok);
+        toast(ok ? "Push notifications enabled" : "Notifications not available here");
+      })
+      .catch(() => toast("Could not enable notifications"));
+  }
+
   const icsUrl = `${location.origin}/api/feed.ics?token=${settings.widgetToken}`;
 
   function copy(text: string, what: string) {
@@ -225,547 +239,544 @@ export function SettingsPage() {
   return (
     <>
       <PageHeader title="Settings" />
-      <div className="page-scroll settings-page">
-        <nav className="settings-index" aria-label="Settings sections">
-          {SECTIONS.filter((section) => !section.admin || user?.isAdmin).map((section) => (
-            <a key={section.id} href={`#${section.id}`}>{section.label}</a>
-          ))}
-        </nav>
-        <section className="panel" id="set-appearance">
-          <h3>Appearance</h3>
-          <div className="settings-grid">
-            <label className="field">
-              <span>Theme</span>
-              <select
-                className="select"
-                value={settings.theme}
-                onChange={(e) => set({ theme: e.target.value as typeof settings.theme })}
+      <div className="page-scroll">
+        <div className="set-layout">
+          <nav className="set-nav" aria-label="Settings sections">
+            {tabs.map(({ id, label, icon: Icon }) => (
+              <Link
+                key={id}
+                to={{ hash: id }}
+                replace
+                className={tab === id ? "active" : ""}
+                aria-current={tab === id ? "page" : undefined}
               >
-                <option value="system">System</option>
-                <option value="dark">Dark</option>
-                <option value="light">Light</option>
-              </select>
-            </label>
-            <label className="field">
-              <span>Default view</span>
-              <select
-                className="select"
-                value={settings.defaultView ?? "month"}
-                onChange={(e) => set({ defaultView: e.target.value as typeof settings.defaultView })}
-              >
-                <option value="month">Month</option>
-                <option value="week">Week</option>
-                <option value="day">Day</option>
-              </select>
-            </label>
-            <div className="field">
-              <span>Accent</span>
-              <div className="dots">
-                {ACCENTS.map(({ value, label }) => (
-                  <button
-                    key={value}
-                    type="button"
-                    className={`dot accent-${value} ${settings.accent === value ? "active" : ""}`}
-                    onClick={() => set({ accent: value })}
-                    aria-label={`Accent ${label}`}
-                    title={label}
-                  />
-                ))}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section className="panel" id="set-general">
-          <h3>General</h3>
-          <div className="settings-grid">
-            <label className="field">
-              <span>Week starts on</span>
-              <select
-                className="select"
-                value={settings.weekStart}
-                onChange={(e) => set({ weekStart: e.target.value as typeof settings.weekStart })}
-              >
-                <option value="monday">Monday</option>
-                <option value="sunday">Sunday</option>
-              </select>
-            </label>
-            <label className="field">
-              <span>Timezone</span>
-              <select
-                className="select"
-                value={settings.timezone || "UTC"}
-                onChange={(e) => set({ timezone: e.target.value })}
-              >
-                {timezones.map((tz) => (
-                  <option key={tz} value={tz}>
-                    {tz}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              <span>Morning digest push</span>
-              <input
-                type="time"
-                className="input"
-                value={settings.digestTime ?? ""}
-                onChange={(e) => set({ digestTime: e.target.value })}
-                aria-label="Daily digest time"
-              />
-            </label>
-            <label className="field">
-              <span>Default hourly rate</span>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                className="input"
-                placeholder="$/h for billable timers"
-                value={settings.defaultRate ?? ""}
-                onChange={(e) => set({ defaultRate: e.target.value === "" ? undefined : Number(e.target.value) })}
-              />
-            </label>
-          </div>
-        </section>
-
-        <section className="panel" id="set-workspaces">
-          <h3>Workspaces</h3>
-          <p className="panel-note">Separate scopes for entries, files and time — Work, Personal, anything. Deleting a space returns its contents to Personal.</p>
-          <ul className="check-list" style={{ marginBottom: 10 }}>
-            {workspaces.map((w) => (
-              <li key={w.id}>
-                <span className="swatch" style={{ "--swatch": `var(--c-${w.color})` } as React.CSSProperties} />
-                <span className="row-title">{w.name}</span>
-                <button
-                  type="button"
-                  className="icon-btn danger"
-                  aria-label={`Delete ${w.name}`}
-                  onClick={() => void removeWorkspace(w.id)}
-                >
-                  ×
-                </button>
-              </li>
+                <Icon size={15} />
+                {label}
+              </Link>
             ))}
-            {workspaces.length === 0 && <li className="panel-empty">No spaces yet — everything lives in Personal.</li>}
-          </ul>
-          <div className="field-row">
-            <input
-              className="input"
-              placeholder="New space name"
-              value={wsName}
-              onChange={(e) => setWsName(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && wsName.trim() && void addWorkspace({ name: wsName.trim() }).then(() => setWsName(""))}
-            />
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={!wsName.trim()}
-              onClick={() => void addWorkspace({ name: wsName.trim() }).then((w) => w && setWsName(""))}
-            >
-              Create
-            </button>
-          </div>
-        </section>
+          </nav>
 
-        <section className="panel" id="set-modules">
-          <h3>Modules</h3>
-          <p className="panel-note">Turn off what you don't use — hidden from navigation, routes and search.</p>
-          <div className="module-grid">
-            {MODULES.map((m) => {
-              const on = moduleOn(settings, m.key);
-              return (
-                <button
-                  key={m.key}
-                  type="button"
-                  className={`module-toggle ${on ? "on" : ""}`}
-                  aria-pressed={on}
-                  title={m.hint}
-                  onClick={() => set({ modules: { ...settings.modules, [m.key]: !on } })}
-                >
-                  <span className="module-dot" />
-                  {m.label}
-                  <i>{on ? "on" : "off"}</i>
-                </button>
-              );
-            })}
-          </div>
-        </section>
+          <div className="set-body">
+            {tab === "general" && (
+              <>
+                <Group title="Appearance">
+                  <Row label="Theme" htmlFor="theme">
+                    <select
+                      id="theme"
+                      className="select"
+                      value={settings.theme}
+                      onChange={(e) => set({ theme: e.target.value as typeof settings.theme })}
+                    >
+                      <option value="system">System</option>
+                      <option value="dark">Dark</option>
+                      <option value="light">Light</option>
+                    </select>
+                  </Row>
+                  <Row label="Accent colour">
+                    <div className="dots">
+                      {ACCENTS.map(({ value, label }) => (
+                        <button
+                          key={value}
+                          type="button"
+                          className={`dot accent-${value} ${settings.accent === value ? "active" : ""}`}
+                          onClick={() => set({ accent: value })}
+                          aria-label={`Accent ${label}`}
+                          aria-pressed={settings.accent === value}
+                          title={label}
+                        />
+                      ))}
+                    </div>
+                  </Row>
+                  <Row label="Default calendar view" hint="What a new device opens on." htmlFor="view">
+                    <select
+                      id="view"
+                      className="select"
+                      value={settings.defaultView ?? "month"}
+                      onChange={(e) => set({ defaultView: e.target.value as typeof settings.defaultView })}
+                    >
+                      <option value="month">Month</option>
+                      <option value="week">Week</option>
+                      <option value="day">Day</option>
+                    </select>
+                  </Row>
+                </Group>
 
-        <section className="panel" id="set-calendars">
-          <h3>Connected calendars</h3>
-          <p className="panel-note">
-            Two-way sync over CalDAV — Nextcloud, Radicale, Baikal, Fastmail (app password). Events on a
-            connected calendar stay editable in both directions. Paste the collection URL
-            (e.g. <code>https://cloud.example/remote.php/dav/calendars/you/personal/</code>).
-          </p>
-          {accounts.map((a) => (
-            <div key={a.id} className="feed-row">
-              <span className="swatch" style={{ "--swatch": `var(--c-${a.color})` } as React.CSSProperties} />
-              <div className="feed-meta">
-                <span className="feed-name">{a.name}</span>
-                <span className="feed-url">{a.url}</span>
-              </div>
-              {a.lastSynced && <span className="feed-age">synced {new Date(a.lastSynced).toLocaleTimeString()}</span>}
-              <button type="button" className="icon-btn" aria-label="Sync now" onClick={() => void syncAccount(a.id)}>
-                <RefreshCw size={14} />
-              </button>
-              <button type="button" className="icon-btn" aria-label="Disconnect" onClick={() => void removeAccount(a.id)}>
-                <Trash2 size={14} />
-              </button>
-            </div>
-          ))}
-          <div className="feed-add" style={{ gridTemplateColumns: "1fr 1fr" }}>
-            <input className="input" placeholder="Name" value={davName} onChange={(e) => setDavName(e.target.value)} />
-            <input className="input" placeholder="Calendar URL" value={davUrl} onChange={(e) => setDavUrl(e.target.value)} />
-            <input className="input" placeholder="Username" value={davUser} onChange={(e) => setDavUser(e.target.value)} />
-            <input
-              className="input"
-              type="password"
-              placeholder="Password / app password"
-              value={davPass}
-              onChange={(e) => setDavPass(e.target.value)}
-            />
-          </div>
-          {discovered.length > 0 && (
-            <div className="discover-list">
-              {discovered.map((c) => (
-                <button
-                  key={c.href}
-                  type="button"
-                  className="feed-row as-btn"
-                  onClick={() => {
-                    setDavUrl(c.href);
-                    if (!davName) setDavName(c.name);
-                  }}
-                >
-                  <div className="feed-meta">
-                    <span className="feed-name">{c.name}</span>
-                    <span className="feed-url">{c.href}</span>
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
-          <div style={{ marginTop: 8, display: "flex", justifyContent: "flex-end", gap: 8 }}>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={discovering || !davUrl.trim() || !davUser.trim()}
-              onClick={() => void runDiscover()}
-            >
-              {discovering ? "Discovering…" : "Discover calendars"}
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={addingAccount || !davUrl.trim()}
-              onClick={() => void submitAccount()}
-            >
-              <Plus size={14} /> {addingAccount ? "Connecting…" : "Connect"}
-            </button>
-          </div>
-          <p className="panel-note" style={{ marginTop: 8 }}>
-            Proton Calendar does not expose CalDAV outside Bridge — import via .ics instead. For Google,
-            connect below (OAuth) or use its .ics secret address above.
-          </p>
-        </section>
+                <Group title="Date and region">
+                  <Row label="Week starts on" htmlFor="week-start">
+                    <select
+                      id="week-start"
+                      className="select"
+                      value={settings.weekStart}
+                      onChange={(e) => set({ weekStart: e.target.value as typeof settings.weekStart })}
+                    >
+                      <option value="monday">Monday</option>
+                      <option value="sunday">Sunday</option>
+                    </select>
+                  </Row>
+                  <Row label="Timezone" hint="Used for reminders and the calendar link." htmlFor="timezone">
+                    <select
+                      id="timezone"
+                      className="select"
+                      value={settings.timezone || "UTC"}
+                      onChange={(e) => set({ timezone: e.target.value })}
+                    >
+                      {timezones.map((tz) => (
+                        <option key={tz} value={tz}>
+                          {tz}
+                        </option>
+                      ))}
+                    </select>
+                  </Row>
+                  <Row label="Show holidays" htmlFor="holidays">
+                    <Switch id="holidays" checked={settings.showHolidays} onChange={(on) => set({ showHolidays: on })} />
+                  </Row>
+                  <Row label="Holiday region" htmlFor="region">
+                    <select
+                      id="region"
+                      className="select"
+                      value={settings.country}
+                      disabled={!settings.showHolidays}
+                      onChange={(e) => set({ country: e.target.value })}
+                    >
+                      {countries.length === 0 && <option value={settings.country}>{settings.country}</option>}
+                      {countries.map((country) => (
+                        <option key={country.code} value={country.code}>
+                          {country.name}
+                        </option>
+                      ))}
+                    </select>
+                  </Row>
+                </Group>
 
-        <section className="panel" id="set-holidays">
-          <h3>Holidays</h3>
-          <div className="settings-grid">
-            <label className="switch-row">
-              Show holidays
-              <span className="switch">
-                <input
-                  type="checkbox"
-                  checked={settings.showHolidays}
-                  onChange={(e) => set({ showHolidays: e.target.checked })}
-                />
-                <i />
-              </span>
-            </label>
-            <label className="field">
-              <span>Region</span>
-              <select className="select" value={settings.country} onChange={(e) => set({ country: e.target.value })}>
-                {countries.length === 0 && <option value={settings.country}>{settings.country}</option>}
-                {countries.map((country) => (
-                  <option key={country.code} value={country.code}>
-                    {country.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        </section>
-
-        <section className="panel" id="set-notifications">
-          <h3>Notifications</h3>
-          <p className="panel-note">
-            Entries with a reminder fire a notification at start − lead time. Push works even when the
-            tab is closed; in-app notifications cover the open app.
-          </p>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => {
-              if (pushOn) {
-                void disablePush(usePlanner.getState().api)
-                  .then(() => setPushOn(false))
-                  .catch(() => toast("Could not disable push"));
-              } else {
-                void enablePush(usePlanner.getState().api)
-                  .then((ok) => {
-                    setPushOn(ok);
-                    toast(ok ? "Push notifications enabled" : "Notifications not available here");
-                  })
-                  .catch(() => toast("Could not enable notifications"));
-              }
-            }}
-          >
-            {pushOn ? <BellOff size={14} /> : <Bell size={14} />}
-            {pushOn ? "Disable push notifications" : "Enable push notifications"}
-          </button>
-          {pushDevices.length > 0 && (
-            <div style={{ marginTop: 12 }}>
-              <span className="panel-note" style={{ display: "block", marginBottom: 6 }}>
-                Devices receiving push:
-              </span>
-              {pushDevices.map((d) => (
-                <div key={d.id} className="feed-row">
-                  <div className="feed-meta">
-                    <span className="feed-name">{d.label || "Device"}</span>
-                    <span className="feed-url">{d.endpoint}</span>
-                  </div>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label="Revoke device"
-                    onClick={() => void removePushDevice(d.id)}
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        <section className="panel" id="set-subscribe">
-          <h3>Subscribe from a calendar app</h3>
-          <p className="panel-note">
-            This link serves a live .ics feed of your tasks and events. Anyone who has it can read them.
-          </p>
-          <div className="token-row">
-            <code className="token">{icsUrl}</code>
-            <button type="button" className="icon-btn" aria-label="Copy feed URL" onClick={() => copy(icsUrl, "URL")}>
-              <Copy size={14} />
-            </button>
-            <button type="button" className="icon-btn" aria-label="Rotate calendar link" onClick={() => void rotateCalendarToken()}>
-              <RefreshCw size={14} />
-            </button>
-          </div>
-        </section>
-
-        <section className="panel" id="set-data">
-          <h3>Your data</h3>
-          <p className="panel-note">
-            {stats.task} tasks ({stats.done} done), {stats.event} events, {stats.note} notes — stored in your own database. Take them with you any time.
-          </p>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <a className="btn btn-secondary" href="/api/export" download>
-              <Download size={14} /> Export (JSON)
-            </a>
-            <a className="btn btn-secondary" href="/api/export?format=zip" download>
-              <Download size={14} /> Export + files (zip)
-            </a>
-            <a className="btn btn-secondary" href="/api/agenda?days=7" target="_blank" rel="noreferrer">
-              <FileText size={14} /> Week agenda (markdown)
-            </a>
-            <input
-              ref={restoreRef}
-              type="file"
-              accept=".json,.zip,application/json,application/zip"
-              style={{ display: "none" }}
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                e.target.value = "";
-                if (!file) return;
-                setPreviewing(true);
-                void api
-                  .restorePreview(file)
-                  .then((preview) => setRestorePlan({ file, preview }))
-                  .catch(reportErr("Not a Cal export file"))
-                  .finally(() => setPreviewing(false));
-              }}
-            />
-            <button type="button" className="btn btn-secondary" onClick={() => restoreRef.current?.click()}>
-              <Upload size={14} /> {previewing ? "Reading…" : "Restore from backup"}
-            </button>
-          </div>
-          {restorePlan && (
-            <div className="panel" style={{ marginTop: 10 }}>
-              <p className="panel-note" style={{ marginBottom: 8 }}>
-                <strong>{restorePlan.file.name}</strong> — restore merges into your current data:
-              </p>
-              <ul className="panel-note" style={{ margin: "0 0 10px 18px", padding: 0 }}>
-                {(
-                  [
-                    ["entries", "entries"],
-                    ["boards", "boards"],
-                    ["columns", "board columns"],
-                    ["timeEntries", "time entries"],
-                    ["workspaces", "workspaces"],
-                    ["files", "files"],
-                  ] as const
-                ).map(([key, label]) => {
-                  const count = restorePlan.preview[key];
-                  if (!count || count.total === 0) return null;
-                  return (
-                    <li key={key}>
-                      {count.new} {label}
-                      {count.existing > 0 && ` (${count.existing} already present)`}
-                    </li>
-                  );
-                })}
-              </ul>
-              <div style={{ display: "flex", gap: 8 }}>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => {
-                    const file = restorePlan.file;
-                    setRestorePlan(null);
-                    void restore(file);
-                  }}
-                >
-                  Restore
-                </button>
-                <button type="button" className="btn btn-secondary" onClick={() => setRestorePlan(null)}>
-                  Cancel
-                </button>
-              </div>
-            </div>
-          )}
-          <p className="panel-note" style={{ marginTop: 10 }}>
-            JSON carries everything except upload binaries; the zip adds them. A restore merges — data already
-            present is kept, missing pieces come back (accepts .json or .zip). The server also writes a nightly
-            backup to <code>DATA_DIR/backups/</code> (14 days kept).
-          </p>
-        </section>
-
-        <section className="panel" id="set-account">
-          <h3>Account</h3>
-          <p className="panel-note">{user?.email}</p>
-          <button type="button" className="btn btn-secondary" onClick={() => void logout()}>
-            <LogOut size={14} /> Sign out
-          </button>
-        </section>
-
-        <section className="panel" id="set-security">
-          <h3>Security</h3>
-          <div className="feed-add" style={{ gridTemplateColumns: "1fr 1fr auto" }}>
-            <input
-              className="input"
-              type="password"
-              placeholder="Current password"
-              value={pwCurrent}
-              onChange={(e) => setPwCurrent(e.target.value)}
-            />
-            <input
-              className="input"
-              type="password"
-              placeholder="New password (8+ chars)"
-              value={pwNext}
-              onChange={(e) => setPwNext(e.target.value)}
-            />
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={pwSaving || pwCurrent === "" || pwNext.length < 8}
-              onClick={() => void submitPassword()}
-            >
-              {pwSaving ? "Saving…" : "Change"}
-            </button>
-          </div>
-          <p className="panel-note" style={{ marginTop: 10 }}>
-            Changing the password signs out every other session.
-          </p>
-          <h4 style={{ margin: "14px 0 8px" }}>Active sessions</h4>
-          {sessions.map((s) => (
-            <div key={s.id} className="feed-row">
-              <div className="feed-meta">
-                <span className="feed-name">
-                  {s.current ? "This device" : s.userAgent || "Unknown device"}
-                </span>
-                <span className="feed-url">
-                  {s.lastSeen ? `active ${new Date(s.lastSeen).toLocaleString()}` : `since ${new Date(s.createdAt).toLocaleDateString()}`}
-                  {!s.current && s.userAgent ? ` — ${s.userAgent.slice(0, 60)}` : ""}
-                </span>
-              </div>
-              {!s.current && (
-                <button type="button" className="icon-btn" aria-label="Revoke session" onClick={() => void revokeSession(s.id)}>
-                  <Trash2 size={14} />
-                </button>
-              )}
-            </div>
-          ))}
-        </section>
-
-        {user?.isAdmin && (
-          <section className="panel" id="set-users">
-            <h3>Users &amp; access</h3>
-            <p className="panel-note">
-              Instance administration. The first registered account is the administrator;
-              admins manage who can sign up and who keeps an account.
-            </p>
-            {adminCfg && (
-              <label className="switch-row" style={{ marginBottom: 12 }}>
-                Allow new registrations
-                <span className="switch">
-                  <input
-                    type="checkbox"
-                    checked={adminCfg.allowRegistration}
-                    onChange={() => void toggleRegistration()}
-                  />
-                  <i />
-                </span>
-              </label>
+                <Group title="Time tracking">
+                  <Row label="Default hourly rate" hint="Applied to billable timers." htmlFor="rate">
+                    <input
+                      id="rate"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      className="input"
+                      placeholder="Not set"
+                      value={settings.defaultRate ?? ""}
+                      onChange={(e) => set({ defaultRate: e.target.value === "" ? undefined : Number(e.target.value) })}
+                    />
+                  </Row>
+                </Group>
+              </>
             )}
-            {adminUsers.map((u) => (
-              <div key={u.id} className="feed-row">
-                <div className="feed-meta">
-                  <span className="feed-name">
-                    {u.email}
-                    {u.isAdmin && <span className="feed-kind">admin</span>}
-                    {u.id === user.id && <span className="feed-kind">you</span>}
-                  </span>
-                  <span className="feed-url">
-                    joined {u.createdAt ? new Date(u.createdAt).toLocaleDateString() : "—"}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => void toggleUserAdmin(u)}
-                >
-                  {u.isAdmin ? "Remove admin" : "Make admin"}
-                </button>
-                {u.id !== user.id && (
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label={`Delete ${u.email}`}
-                    onClick={() => void deleteUserAccount(u)}
+
+            {tab === "workspaces" && (
+                <Group title="Workspaces" hint="Separate spaces for entries, files and time. Deleting one moves its contents to Personal.">
+                  {workspaces.length === 0 && <p className="set-empty">No workspaces yet. Everything is in Personal.</p>}
+                  {workspaces.map((w) => (
+                    <div key={w.id} className="set-item">
+                      <span className="swatch" style={{ "--swatch": `var(--c-${w.color})` } as React.CSSProperties} />
+                      <div className="set-item-text">
+                        <strong>{w.name}</strong>
+                      </div>
+                      <button type="button" className="icon-btn" aria-label={`Delete ${w.name}`} onClick={() => void removeWorkspace(w.id)}>
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  ))}
+                  <form
+                    className="set-block set-inline"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (wsName.trim()) void addWorkspace({ name: wsName.trim() }).then((w) => w && setWsName(""));
+                    }}
                   >
-                    <Trash2 size={14} />
+                    <input
+                      className="input"
+                      aria-label="New workspace name"
+                      placeholder="New workspace name"
+                      value={wsName}
+                      onChange={(e) => setWsName(e.target.value)}
+                    />
+                    <button type="submit" className="btn btn-secondary" disabled={!wsName.trim()}>
+                      <Plus size={14} /> Add
+                    </button>
+                  </form>
+                </Group>
+            )}
+
+            {tab === "calendars" && (
+              <>
+                <Group title="Connected calendars" hint="Two-way CalDAV sync with Nextcloud, Radicale, Baikal, Fastmail and others.">
+                  {accounts.map((a) => (
+                    <div key={a.id} className="set-item">
+                      <span className="swatch" style={{ "--swatch": `var(--c-${a.color})` } as React.CSSProperties} />
+                      <div className="set-item-text">
+                        <strong>{a.name}</strong>
+                        <span>
+                          {a.lastSynced ? `Synced ${new Date(a.lastSynced).toLocaleTimeString()} · ` : ""}
+                          {a.url}
+                        </span>
+                      </div>
+                      <button type="button" className="icon-btn" aria-label="Sync now" onClick={() => void syncAccount(a.id)}>
+                        <RefreshCw size={14} />
+                      </button>
+                      <button type="button" className="icon-btn" aria-label="Disconnect" onClick={() => void removeAccount(a.id)}>
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  ))}
+                  <form
+                    className="set-block"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (davUrl.trim()) void submitAccount();
+                    }}
+                  >
+                    <div className="set-form">
+                      <label className="field">
+                        <span>Name</span>
+                        <input className="input" placeholder="Optional" value={davName} onChange={(e) => setDavName(e.target.value)} />
+                      </label>
+                      <label className="field">
+                        <span>Calendar URL</span>
+                        <input className="input" placeholder="https://…" value={davUrl} onChange={(e) => setDavUrl(e.target.value)} />
+                      </label>
+                      <label className="field">
+                        <span>Username</span>
+                        <input className="input" autoComplete="off" value={davUser} onChange={(e) => setDavUser(e.target.value)} />
+                      </label>
+                      <label className="field">
+                        <span>Password or app password</span>
+                        <input
+                          className="input"
+                          type="password"
+                          autoComplete="new-password"
+                          value={davPass}
+                          onChange={(e) => setDavPass(e.target.value)}
+                        />
+                      </label>
+                    </div>
+                    {discovered.length > 0 && (
+                      <div className="set-discovered">
+                        {discovered.map((c) => (
+                          <button
+                            key={c.href}
+                            type="button"
+                            className="set-item"
+                            onClick={() => {
+                              setDavUrl(c.href);
+                              if (!davName) setDavName(c.name);
+                            }}
+                          >
+                            <div className="set-item-text">
+                              <strong>{c.name}</strong>
+                              <span>{c.href}</span>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <div className="set-actions">
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={discovering || !davUrl.trim() || !davUser.trim()}
+                        onClick={() => void runDiscover()}
+                      >
+                        {discovering ? "Looking…" : "Find calendars"}
+                      </button>
+                      <button type="submit" className="btn btn-primary" disabled={addingAccount || !davUrl.trim()}>
+                        {addingAccount ? "Connecting…" : "Connect"}
+                      </button>
+                    </div>
+                  </form>
+                </Group>
+
+                <Group title="Import and subscribe">
+                  <Row label="Import a calendar file" hint="Adds the events from an .ics file.">
+                    <input
+                      ref={fileRef}
+                      type="file"
+                      accept=".ics,text/calendar"
+                      hidden
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (file) void importIcs(file).then(() => loadEntries({}));
+                      }}
+                    />
+                    <button type="button" className="btn btn-secondary" onClick={() => fileRef.current?.click()}>
+                      <Upload size={14} /> Import .ics
+                    </button>
+                  </Row>
+                  <div className="set-block">
+                    <strong className="set-label">Subscribe link</strong>
+                    <p className="set-hint">A live feed for other calendar apps. Anyone who has the link can read your events.</p>
+                    <div className="set-inline">
+                      <input className="input set-mono" readOnly value={icsUrl} aria-label="Subscribe link" onFocus={(e) => e.target.select()} />
+                      <button type="button" className="icon-btn" aria-label="Copy feed URL" onClick={() => copy(icsUrl, "URL")}>
+                        <Copy size={14} />
+                      </button>
+                      <button type="button" className="icon-btn" aria-label="Rotate calendar link" onClick={() => void rotateCalendarToken()}>
+                        <RefreshCw size={14} />
+                      </button>
+                    </div>
+                  </div>
+                </Group>
+              </>
+            )}
+
+            {tab === "notifications" && (
+              <Group title="Notifications">
+                <Row label="Push notifications" hint="Reminders arrive on this device even when the tab is closed.">
+                  <button type="button" className="btn btn-secondary" onClick={togglePush}>
+                    {pushOn ? <BellOff size={14} /> : <Bell size={14} />}
+                    {pushOn ? "Turn off" : "Turn on"}
                   </button>
+                </Row>
+                <Row label="Morning summary" hint="One push a day with what's ahead. Leave empty for none." htmlFor="digest">
+                  <input
+                    id="digest"
+                    type="time"
+                    className="input"
+                    value={settings.digestTime ?? ""}
+                    onChange={(e) => set({ digestTime: e.target.value })}
+                  />
+                </Row>
+                {pushDevices.map((d) => (
+                  <div key={d.id} className="set-item">
+                    <div className="set-item-text">
+                      <strong>{d.label || "Device"}</strong>
+                      <span>{d.endpoint}</span>
+                    </div>
+                    <button type="button" className="icon-btn" aria-label="Revoke device" onClick={() => void removePushDevice(d.id)}>
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))}
+              </Group>
+            )}
+
+            {tab === "data" && (
+              <Group
+                title="Your data"
+                hint={`${stats.task} tasks (${stats.done} done), ${stats.event} events and ${stats.note} notes. The server also keeps 14 days of nightly backups.`}
+              >
+                <Row label="Export" hint="The zip also contains your uploaded files.">
+                  <a className="btn btn-secondary" href="/api/export" download>
+                    <Download size={14} /> JSON
+                  </a>
+                  <a className="btn btn-secondary" href="/api/export?format=zip" download>
+                    <Download size={14} /> Zip
+                  </a>
+                </Row>
+                <Row label="Restore" hint="Merges a backup in. Nothing you have now is overwritten.">
+                  <input
+                    ref={restoreRef}
+                    type="file"
+                    accept=".json,.zip,application/json,application/zip"
+                    hidden
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (!file) return;
+                      setPreviewing(true);
+                      void api
+                        .restorePreview(file)
+                        .then((preview) => setRestorePlan({ file, preview }))
+                        .catch(reportErr("Not a Cal export file"))
+                        .finally(() => setPreviewing(false));
+                    }}
+                  />
+                  <button type="button" className="btn btn-secondary" onClick={() => restoreRef.current?.click()}>
+                    <Upload size={14} /> {previewing ? "Reading…" : "Choose file"}
+                  </button>
+                </Row>
+                {restorePlan && (
+                  <div className="set-block">
+                    <p className="set-hint">
+                      <strong>{restorePlan.file.name}</strong> will add:
+                    </p>
+                    <ul className="set-hint set-list">
+                      {(
+                        [
+                          ["entries", "entries"],
+                          ["boards", "boards"],
+                          ["columns", "board columns"],
+                          ["timeEntries", "time entries"],
+                          ["workspaces", "workspaces"],
+                          ["files", "files"],
+                        ] as const
+                      ).map(([key, label]) => {
+                        const count = restorePlan.preview[key];
+                        if (!count || count.total === 0) return null;
+                        return (
+                          <li key={key}>
+                            {count.new} {label}
+                            {count.existing > 0 && ` (${count.existing} already present)`}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    <div className="set-actions">
+                      <button type="button" className="btn btn-secondary" onClick={() => setRestorePlan(null)}>
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => {
+                          const file = restorePlan.file;
+                          setRestorePlan(null);
+                          void restore(file);
+                        }}
+                      >
+                        Restore
+                      </button>
+                    </div>
+                  </div>
                 )}
-              </div>
-            ))}
-          </section>
-        )}
+                <Row label="Week agenda" hint="The next seven days as markdown.">
+                  <a className="btn btn-secondary" href="/api/agenda?days=7" target="_blank" rel="noreferrer">
+                    <FileText size={14} /> Open
+                  </a>
+                </Row>
+              </Group>
+            )}
+
+            {tab === "account" && (
+              <>
+                <Group title="Account">
+                  <Row label="Signed in as" hint={user?.email}>
+                    <button type="button" className="btn btn-secondary" onClick={() => void logout()}>
+                      <LogOut size={14} /> Sign out
+                    </button>
+                  </Row>
+                </Group>
+                <Group title="Password" hint="Changing it signs out every other session.">
+                  <form
+                    className="set-block"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void submitPassword();
+                    }}
+                  >
+                    <div className="set-form">
+                      <label className="field">
+                        <span>Current password</span>
+                        <input
+                          className="input"
+                          type="password"
+                          autoComplete="current-password"
+                          value={pwCurrent}
+                          onChange={(e) => setPwCurrent(e.target.value)}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>New password (8 characters or more)</span>
+                        <input
+                          className="input"
+                          type="password"
+                          autoComplete="new-password"
+                          value={pwNext}
+                          onChange={(e) => setPwNext(e.target.value)}
+                        />
+                      </label>
+                    </div>
+                    <div className="set-actions">
+                      <button type="submit" className="btn btn-primary" disabled={pwSaving || pwCurrent === "" || pwNext.length < 8}>
+                        {pwSaving ? "Saving…" : "Change password"}
+                      </button>
+                    </div>
+                  </form>
+                </Group>
+                <Group title="Active sessions">
+                  {sessions.map((s) => (
+                    <div key={s.id} className="set-item">
+                      <div className="set-item-text">
+                        <strong>{s.current ? "This device" : s.userAgent || "Unknown device"}</strong>
+                        <span>
+                          {s.lastSeen ? `Active ${new Date(s.lastSeen).toLocaleString()}` : `Since ${new Date(s.createdAt).toLocaleDateString()}`}
+                        </span>
+                      </div>
+                      {!s.current && (
+                        <button type="button" className="icon-btn" aria-label="Revoke session" onClick={() => void revokeSession(s.id)}>
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </Group>
+              </>
+            )}
+
+            {tab === "users" && user?.isAdmin && (
+              <Group title="Users and access">
+                {adminCfg && (
+                  <Row label="Allow new sign-ups" hint="Turn off once everyone has an account." htmlFor="signups">
+                    <Switch id="signups" checked={adminCfg.allowRegistration} onChange={() => void toggleRegistration()} />
+                  </Row>
+                )}
+                {adminUsers.map((u) => (
+                  <div key={u.id} className="set-item">
+                    <div className="set-item-text">
+                      <strong>
+                        {u.email}
+                        {u.isAdmin && <span className="meta-chip">admin</span>}
+                        {u.id === user.id && <span className="meta-chip">you</span>}
+                      </strong>
+                      <span>Joined {u.createdAt ? new Date(u.createdAt).toLocaleDateString() : "—"}</span>
+                    </div>
+                    <button type="button" className="btn btn-secondary" onClick={() => void toggleUserAdmin(u)}>
+                      {u.isAdmin ? "Remove admin" : "Make admin"}
+                    </button>
+                    {u.id !== user.id && (
+                      <button type="button" className="icon-btn" aria-label={`Delete ${u.email}`} onClick={() => void deleteUserAccount(u)}>
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </Group>
+            )}
+          </div>
+        </div>
       </div>
     </>
+  );
+}
+
+// Group is a titled card; its children are rows separated by hairlines.
+function Group({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+  return (
+    <section className="set-group">
+      <h2>{title}</h2>
+      {hint && <p className="set-hint">{hint}</p>}
+      <div className="set-card">{children}</div>
+    </section>
+  );
+}
+
+// Row puts what a setting is on the left and its control on the right.
+function Row({ label, hint, htmlFor, children }: { label: string; hint?: string; htmlFor?: string; children: ReactNode }) {
+  return (
+    <div className="set-row">
+      <div className="set-row-text">
+        {htmlFor ? (
+          <label className="set-label" htmlFor={htmlFor}>
+            {label}
+          </label>
+        ) : (
+          <span className="set-label">{label}</span>
+        )}
+        {hint && <p className="set-hint">{hint}</p>}
+      </div>
+      <div className="set-control">{children}</div>
+    </div>
+  );
+}
+
+function Switch({ id, checked, onChange }: { id: string; checked: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <span className="switch">
+      <input id={id} type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <i />
+    </span>
   );
 }
