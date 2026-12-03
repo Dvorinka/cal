@@ -209,6 +209,6 @@ func (s *Server) moveCard(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-var reDoneCol = regexp.MustCompile(`(?i)\b(done|complete|finished|shipped|closed)\b`)
+var reDoneCol = regexp.MustCompile(`(?i)\b` + store.DoneColumnWords + `\b`)
 
 func doneishColumn(name string) bool { return reDoneCol.MatchString(name) }

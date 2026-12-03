@@ -501,11 +501,26 @@ func (s *Store) UpdateEntry(ctx context.Context, userID, id string, patch EntryP
 	if patch.Completed != nil && *patch.Completed && e.Type == "task" && e.Recur != "none" {
 		next, ok := NextRecurDate(e.Date, e.Recur)
 		if ok {
+			// A card completed from a done column restarts in the board's first
+			// open column; otherwise it stays where it was, at the bottom.
 			_, err = tx.Exec(ctx, `
-				INSERT INTO entries (user_id, title, content, type, link_url, date, start_time, end_time, color, tags, recur)
-				VALUES ($1, $2, $3, $4, $5, $6, nullif($7, '')::time, nullif($8, '')::time, $9, $10, $11)
+				WITH target AS (
+					SELECT CASE WHEN c.name ~* $16 THEN
+						coalesce((SELECT o.id FROM board_columns o
+							WHERE o.board_id = c.board_id AND o.name !~* $16
+							ORDER BY o.position LIMIT 1), c.id)
+						ELSE c.id END AS id
+					FROM board_columns c WHERE c.id = $15::uuid
+				)
+				INSERT INTO entries (user_id, title, content, type, link_url, date, start_time, end_time, color, tags, recur, remind, workspace_id, board_id, column_id, position)
+				VALUES ($1, $2, $3, $4, $5, $6, nullif($7, '')::time, nullif($8, '')::time, $9, $10, $11, $12, $13::uuid, $14::uuid,
+					(SELECT id FROM target),
+					CASE WHEN $14::uuid IS NOT NULL THEN
+						(SELECT coalesce(max(position), 0) + 1024 FROM entries WHERE column_id = (SELECT id FROM target))
+					END)
 			`, userID, e.Title, e.Content, e.Type, e.LinkURL, next,
-				strOrEmpty(e.StartTime), strOrEmpty(e.EndTime), e.Color, e.Tags, e.Recur)
+				strOrEmpty(e.StartTime), strOrEmpty(e.EndTime), e.Color, e.Tags, e.Recur,
+				e.Remind, e.WorkspaceID, e.BoardID, e.ColumnID, `\y`+DoneColumnWords+`\y`)
 			if err != nil {
 				return Entry{}, err
 			}
@@ -521,6 +536,10 @@ func strOrEmpty(s *string) string {
 	}
 	return *s
 }
+
+// DoneColumnWords are the column names that mean "finished". Callers add word
+// boundaries in their own syntax: \b for Go, \y for Postgres.
+const DoneColumnWords = `(done|complete|finished|shipped|closed)`
 
 // NextRecurDate returns the date of the next occurrence for a recurrence rule.
 func NextRecurDate(date, recur string) (string, bool) {
