@@ -1,0 +1,6 @@
+# Dependencies are managed with npm (package-lock.json). This only lets
+# `pnpm start` run scripts without pnpm attempting its own install first.
+packages:
+  - apps/web
+  - packages/api-client
+verifyDepsBeforeRun: false

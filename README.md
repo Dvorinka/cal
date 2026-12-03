@@ -170,6 +170,12 @@ Never commit `.env` — if a secret was ever committed, rotate it.
 
 ## Development
 
+With Docker, Go and Node installed, `npm start` (or `pnpm start`) runs
+Postgres, the API and the web app together on http://localhost:5173. Ctrl+C
+stops them.
+
+Or run each part by hand:
+
 ```bash
 npm install
 cp apps/api/.env.example apps/api/.env

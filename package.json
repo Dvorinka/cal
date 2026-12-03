@@ -8,6 +8,7 @@
     "packages/api-client"
   ],
   "scripts": {
+    "start": "bash scripts/start.sh",
     "dev": "npm run dev -w @cal/web",
     "build": "npm run build --workspaces",
     "typecheck": "npm run typecheck --workspaces",
