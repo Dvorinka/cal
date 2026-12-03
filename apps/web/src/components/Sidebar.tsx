@@ -1,4 +1,4 @@
-import { Bot, CalendarDays, ChevronLeft, ChevronRight, Flame, FolderOpen, GitPullRequest as GithubIcon, Hash, Link2, ListChecks, Mail, Plug, Plus, Search, Settings2, ShoppingCart, StickyNote, Sun, Timer as TimerIcon, Trash2, Kanban, Users } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Flame, FolderOpen, Hash, ListChecks, Plus, Search, Settings2, StickyNote, Sun, Timer as TimerIcon, Trash2, Kanban } from "lucide-react";
 import { TimerPill } from "./TimerPill";
 import { useEffect, useMemo, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
@@ -11,7 +11,6 @@ const FILTERS = [
   { type: "task", label: "Tasks", color: "var(--c-mint)" },
   { type: "event", label: "Events", color: "var(--c-orange)" },
   { type: "note", label: "Notes", color: "var(--c-sky)" },
-  { type: "link", label: "Links", color: "var(--c-violet)" },
 ] as const;
 
 type NavItem = { to: string; label: string; icon: typeof Sun; end?: boolean; module?: ModuleKey };
@@ -25,7 +24,6 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
       { to: "/tasks", label: "Tasks", icon: ListChecks, module: "tasks" },
       { to: "/habits", label: "Habits", icon: Flame, module: "tasks" },
       { to: "/boards", label: "Boards", icon: Kanban, module: "boards" },
-      { to: "/shopping", label: "Shopping", icon: ShoppingCart, module: "shopping" },
       { to: "/time", label: "Time", icon: TimerIcon, module: "time" },
     ],
   },
@@ -33,19 +31,8 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
     label: "Library",
     items: [
       { to: "/notes", label: "Notes", icon: StickyNote, module: "notes" },
-      { to: "/links", label: "Links", icon: Link2, module: "links" },
       { to: "/files", label: "Files", icon: FolderOpen, module: "files" },
       { to: "/tags", label: "Tags", icon: Hash, module: "tags" },
-      { to: "/people", label: "People", icon: Users, module: "people" },
-    ],
-  },
-  {
-    label: "Connect",
-    items: [
-      { to: "/mail", label: "Mail", icon: Mail, module: "mail" },
-      { to: "/github", label: "GitHub", icon: GithubIcon, module: "github" },
-      { to: "/connections", label: "Connections", icon: Plug },
-      { to: "/agent", label: "Agents", icon: Bot },
     ],
   },
 ];
@@ -154,16 +141,13 @@ function WorkspaceSwitcher() {
 export function Sidebar() {
   const user = usePlanner((state) => state.user);
   const entries = usePlanner((state) => state.entries);
-  const feeds = usePlanner((state) => state.feeds);
   const settings = usePlanner((state) => state.settings);
   const updateSettings = usePlanner((state) => state.updateSettings);
   const openPalette = useUi((state) => state.openPalette);
   const openCreate = useUi((state) => state.openCreate);
   const selectedDate = useUi((state) => state.selectedDate);
   const hiddenTypes = useUi((state) => state.hiddenTypes);
-  const hiddenFeeds = useUi((state) => state.hiddenFeeds);
   const toggleType = useUi((state) => state.toggleType);
-  const toggleFeed = useUi((state) => state.toggleFeed);
   const sidebarOpen = useUi((state) => state.sidebarOpen);
   const closeSidebar = useUi((state) => state.closeSidebar);
   const location = useLocation();
@@ -173,7 +157,7 @@ export function Sidebar() {
   }, [location.pathname]);
 
   const counts = useMemo(() => {
-    const map: Record<string, number> = { task: 0, event: 0, note: 0, link: 0 };
+    const map: Record<string, number> = { task: 0, event: 0, note: 0 };
     for (const entry of entries) map[entry.type] = (map[entry.type] ?? 0) + 1;
     return map;
   }, [entries]);
@@ -266,25 +250,6 @@ export function Sidebar() {
           </button>
         </div>
 
-        {feeds.length > 0 && (
-          <>
-            <div className="side-label">Calendars</div>
-            <div className="filter-list">
-              {feeds.map((feed) => (
-                <button
-                  key={feed.id}
-                  type="button"
-                  className={`filter-item ${hiddenFeeds.has(feed.id) ? "off" : ""}`}
-                  onClick={() => toggleFeed(feed.id)}
-                  title={feed.url}
-                >
-                  <span className="swatch" style={{ "--swatch": `var(--c-${feed.color})` } as React.CSSProperties} />
-                  {feed.name}
-                </button>
-              ))}
-            </div>
-          </>
-        )}
         </div>
 
         <MiniMonth weekStart={settings.weekStart} />

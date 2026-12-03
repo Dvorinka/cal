@@ -1,0 +1,5 @@
+-- +goose Up
+ALTER TABLE settings DROP COLUMN IF EXISTS quota_mb;
+
+-- +goose Down
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS quota_mb INTEGER NOT NULL DEFAULT 500;

@@ -1,6 +1,5 @@
-import { CalendarDays, CalendarRange, ChevronLeft, ChevronRight, Menu, Rows3, Search, WifiOff } from "lucide-react";
+import { CalendarDays, CalendarRange, ChevronLeft, ChevronRight, Menu, Rows3, Search } from "lucide-react";
 import { formatHeading, type CalendarView, type WeekStartPref } from "../lib/date";
-import { usePlanner } from "../stores/planner";
 import { useUi } from "../stores/ui";
 
 const VIEWS: { value: CalendarView; label: string; icon: typeof Rows3 }[] = [
@@ -17,8 +16,6 @@ export function TopBar({ weekStart }: { weekStart: WeekStartPref }) {
   const goToday = useUi((state) => state.goToday);
   const openPalette = useUi((state) => state.openPalette);
   const toggleSidebar = useUi((state) => state.toggleSidebar);
-  const offline = usePlanner((state) => state.offline);
-  const pendingOps = usePlanner((state) => state.pendingOps);
 
   return (
     <header className="topbar">
@@ -28,11 +25,6 @@ export function TopBar({ weekStart }: { weekStart: WeekStartPref }) {
       <div>
         <h1>{formatHeading(view, anchor, weekStart)}</h1>
       </div>
-      {(offline || pendingOps > 0) && (
-        <span className="offline-note" title={pendingOps > 0 ? `${pendingOps} change${pendingOps === 1 ? "" : "s"} will sync when back online` : "Offline"}>
-          <WifiOff size={11} /> {pendingOps > 0 ? `${pendingOps} pending` : "Offline"}
-        </span>
-      )}
       <span className="spacer" />
       <div className="nav-group">
         <button type="button" className="icon-btn" aria-label="Previous" onClick={() => shift(-1)}>

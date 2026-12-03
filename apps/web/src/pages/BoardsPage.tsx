@@ -3,7 +3,7 @@
 // calendar, and in Today. Drag between columns, add cards inline.
 
 import type { Board, BoardColumn, Entry } from "@cal/api-client";
-import { Check, Link2, ListOrdered, Plus, Trash2, Kanban } from "lucide-react";
+import { Check, ListOrdered, Plus, Trash2, Kanban } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { PageHeader } from "../components/PageHeader";
@@ -191,29 +191,6 @@ export function BoardsPage() {
           }}
         >
           Edit board
-        </button>
-        <button
-          type="button"
-          className="btn btn-secondary btn-xs"
-          onClick={() =>
-            void (async () => {
-              try {
-                const edit = window.confirm("Editable link? OK = viewers can move cards, Cancel = view only");
-                const { shareToken } = await api.shareBoard(boardId, true, edit);
-                const url = `${api.remote || window.location.origin}/board/${shareToken}`;
-                try {
-                  await navigator.clipboard.writeText(url);
-                  toast(edit ? "Editable link copied — viewers can move cards" : "Public link copied — view only");
-                } catch {
-                  toast(`Share link: ${url}`);
-                }
-              } catch (e) {
-                toast(e instanceof Error ? e.message : "Could not create share link");
-              }
-            })()
-          }
-        >
-          <Link2 size={12} /> Share
         </button>
         <button
           type="button"

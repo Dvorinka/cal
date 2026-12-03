@@ -237,7 +237,7 @@ func (s *Store) UpdateFile(ctx context.Context, userID, id string, tags []string
 		WHERE id = $1 AND user_id = $2
 		RETURNING `+fileCols,
 		id, userID, tags, workspaceID == nil, workspaceID).
-		Scan(&f.ID, &f.Name, &f.OrigName, &f.Size, &f.Mime, &f.ShareToken, &f.CreatedAt, &f.Tags, &f.WorkspaceID, &f.PersonID, &f.Sha256)
+		Scan(&f.ID, &f.Name, &f.OrigName, &f.Size, &f.Mime, &f.CreatedAt, &f.Tags, &f.WorkspaceID, &f.Sha256)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return f, ErrNotFound
 	}
@@ -246,122 +246,7 @@ func (s *Store) UpdateFile(ctx context.Context, userID, id string, tags []string
 
 // ---------- Saved filters ----------
 
-type SavedFilter struct {
-	ID        string         `json:"id"`
-	Name      string         `json:"name"`
-	Filter    map[string]any `json:"filter"`
-	CreatedAt time.Time      `json:"createdAt"`
-}
-
-func (s *Store) ListFilters(ctx context.Context, userID string) ([]SavedFilter, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT id::text, name, filter, created_at FROM saved_filters
-		WHERE user_id = $1 ORDER BY created_at`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []SavedFilter{}
-	for rows.Next() {
-		var f SavedFilter
-		if err := rows.Scan(&f.ID, &f.Name, &f.Filter, &f.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, f)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) CreateFilter(ctx context.Context, userID, name string, filter map[string]any) (SavedFilter, error) {
-	var f SavedFilter
-	err := s.db.QueryRow(ctx, `
-		INSERT INTO saved_filters (user_id, name, filter) VALUES ($1, $2, $3)
-		RETURNING id::text, name, filter, created_at`, userID, name, filter).
-		Scan(&f.ID, &f.Name, &f.Filter, &f.CreatedAt)
-	return f, err
-}
-
-func (s *Store) DeleteFilter(ctx context.Context, userID, id string) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM saved_filters WHERE id = $1 AND user_id = $2`, id, userID)
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return err
-}
-
 // ---------- Mail accounts ----------
-
-type MailAccount struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Email     string    `json:"email"`
-	IMAPHost  string    `json:"imapHost"`
-	IMAPPort  int       `json:"imapPort"`
-	SMTPHost  string    `json:"smtpHost"`
-	SMTPPort  int       `json:"smtpPort"`
-	Username  string    `json:"username"`
-	Insecure  bool      `json:"insecure"`
-	CreatedAt time.Time `json:"createdAt"`
-}
-
-func (s *Store) ListMailAccounts(ctx context.Context, userID string) ([]MailAccount, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT id::text, name, email, imap_host, imap_port, smtp_host, smtp_port, username, insecure_tls, created_at
-		FROM mail_accounts WHERE user_id = $1 ORDER BY created_at`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []MailAccount{}
-	for rows.Next() {
-		var a MailAccount
-		if err := rows.Scan(&a.ID, &a.Name, &a.Email, &a.IMAPHost, &a.IMAPPort, &a.SMTPHost, &a.SMTPPort, &a.Username, &a.Insecure, &a.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) CreateMailAccount(ctx context.Context, userID string, a MailAccount, password string) (MailAccount, error) {
-	enc, err := s.Encrypt(ctx, password)
-	if err != nil {
-		return a, err
-	}
-	err = s.db.QueryRow(ctx, `
-		INSERT INTO mail_accounts (user_id, name, email, imap_host, imap_port, smtp_host, smtp_port, username, password_enc, insecure_tls)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-		RETURNING id::text, created_at`,
-		userID, a.Name, a.Email, a.IMAPHost, a.IMAPPort, a.SMTPHost, a.SMTPPort, a.Username, enc, a.Insecure).
-		Scan(&a.ID, &a.CreatedAt)
-	return a, err
-}
-
-func (s *Store) DeleteMailAccount(ctx context.Context, userID, id string) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM mail_accounts WHERE id = $1 AND user_id = $2`, id, userID)
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return err
-}
-
-// MailCredentials resolves host + decrypted password for an owned account.
-func (s *Store) MailCredentials(ctx context.Context, userID, id string) (MailAccount, string, error) {
-	var a MailAccount
-	var enc string
-	err := s.db.QueryRow(ctx, `
-		SELECT id::text, name, email, imap_host, imap_port, smtp_host, smtp_port, username, password_enc, insecure_tls
-		FROM mail_accounts WHERE id = $1 AND user_id = $2`, id, userID).
-		Scan(&a.ID, &a.Name, &a.Email, &a.IMAPHost, &a.IMAPPort, &a.SMTPHost, &a.SMTPPort, &a.Username, &enc, &a.Insecure)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return a, "", ErrNotFound
-	}
-	if err != nil {
-		return a, "", err
-	}
-	password, err := s.Decrypt(ctx, enc)
-	return a, password, err
-}
 
 // ---------- Dashboard ----------
 

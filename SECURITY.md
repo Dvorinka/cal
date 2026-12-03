@@ -13,11 +13,8 @@ decisions:
 
 - Passwords are bcrypt-hashed; sessions are HttpOnly cookies (`SESSION_SECURE`
   should be `true` when served over HTTPS).
-- Mail/CalDAV credentials are encrypted at rest with AES-256-GCM.
-- Feed, webhook and unfurl URLs are SSRF-guarded (private ranges rejected).
-- Public board and file share links are unguessable tokens; treat them as
-  capability URLs.
-- The `/api/intake`, `/api/widget/today` and `/api/mcp` endpoints are
-  token-gated. Rotate tokens in Settings.
-- ICS export and the widget expose your agenda to anyone holding the token —
-  rotate it if a link leaks.
+- CalDAV credentials are encrypted at rest with AES-256-GCM.
+- Uploads are private to their owner. Types a browser could run as a page are
+  served as downloads.
+- The calendar subscribe link (`/api/feed.ics?token=`) exposes your agenda to
+  anyone holding it — rotate it in Settings if it leaks.

@@ -9,7 +9,7 @@ import (
 	"cal/apps/api/internal/store"
 )
 
-// Regression: entryCols gained link_meta_at while four call sites kept
+// Regression: entryCols once gained a column while four call sites kept
 // hand-rolled scans missing it — create/update/board-cards/trash all 500'd.
 // Every path below selects entryCols; the scan must stay in lockstep.
 func TestEntryScanParity(t *testing.T) {
@@ -64,7 +64,7 @@ func TestValidEntryRecurNone(t *testing.T) {
 	}{
 		{name: "note none", input: store.EntryInput{Title: "test", Type: "note", Date: "2026-11-15", Recur: "none"}, ok: true},
 		{name: "event none", input: store.EntryInput{Title: "Meet", Type: "event", Date: "2026-11-15", Recur: "none"}, ok: true},
-		{name: "link none", input: store.EntryInput{Title: "Ref", Type: "link", Date: "2026-11-15", Recur: "none"}, ok: true},
+		{name: "link type removed", input: store.EntryInput{Title: "Ref", Type: "link", Date: "2026-11-15", Recur: "none"}, ok: false},
 		{name: "task none", input: store.EntryInput{Title: "Do", Type: "task", Date: "2026-11-15", Recur: "none"}, ok: true},
 		{name: "note omitted", input: store.EntryInput{Title: "test", Type: "note", Date: "2026-11-15"}, ok: true},
 		{name: "task daily", input: store.EntryInput{Title: "Do", Type: "task", Date: "2026-11-15", Recur: "daily"}, ok: true},

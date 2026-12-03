@@ -1,4 +1,4 @@
-import type { Entry, FeedEvent, Holiday } from "@cal/api-client";
+import type { Entry, Holiday } from "@cal/api-client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { draggedEntryId, dropTargetProps, startEntryDrag } from "../lib/dnd";
 import {
@@ -11,11 +11,9 @@ import {
   type CalendarView,
   type WeekStartPref,
 } from "../lib/date";
-import type { PersonOccurrence } from "../lib/people";
 import { usePlanner } from "../stores/planner";
 import { useUi } from "../stores/ui";
 import { EntryChip } from "./EntryChip";
-import { PersonChip } from "./PersonChip";
 
 const HOUR_H = 52;
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
@@ -24,9 +22,7 @@ interface Props {
   view: CalendarView;
   anchor: Date;
   entries: Entry[];
-  feedEvents: FeedEvent[];
   holidays: Holiday[];
-  personDates?: PersonOccurrence[];
   weekStart: WeekStartPref;
   onMoveEntry: (id: string, patch: { date: string; startTime?: string; endTime?: string }) => void;
 }
@@ -63,7 +59,7 @@ function lanes(events: { entry: Entry; start: number; end: number }[]) {
   return result;
 }
 
-export function TimeGridView({ view, anchor, entries, feedEvents, holidays, personDates = [], weekStart, onMoveEntry }: Props) {
+export function TimeGridView({ view, anchor, entries, holidays, weekStart, onMoveEntry }: Props) {
   const selectDate = useUi((state) => state.selectDate);
   const openCreate = useUi((state) => state.openCreate);
   const openEdit = useUi((state) => state.openEdit);
@@ -133,18 +129,6 @@ export function TimeGridView({ view, anchor, entries, feedEvents, holidays, pers
                 .filter((entry) => entry.date === date)
                 .map((entry) => (
                   <EntryChip key={entry.id} entry={entry} showTime={false} />
-                ))}
-              {feedEvents
-                .filter((e) => e.date === date && timeToMinutes(e.startTime) === undefined)
-                .map((e) => (
-                  <div key={e.id} className={`feed-chip color-${e.color}`} title={`${e.title} — ${e.feedName}`}>
-                    <span className="title">{e.title}</span>
-                  </div>
-                ))}
-              {personDates
-                .filter((p) => p.date === date)
-                .map((p) => (
-                  <PersonChip key={p.id} occasion={p} />
                 ))}
             </div>
           );
@@ -245,32 +229,6 @@ export function TimeGridView({ view, anchor, entries, feedEvents, holidays, pers
                     )}
                   </div>
                 ))}
-                {feedEvents
-                  .filter((e) => e.date === date && timeToMinutes(e.startTime) !== undefined)
-                  .map((e) => {
-                    const start = timeToMinutes(e.startTime) ?? 0;
-                    const end = Math.max(timeToMinutes(e.endTime) ?? start + 60, start + 25);
-                    return (
-                      <div
-                        key={e.id}
-                        className={`tg-event feed-event color-${e.color}`}
-                        style={{
-                          top: (start / 60) * HOUR_H,
-                          height: Math.max(20, ((end - start) / 60) * HOUR_H - 2),
-                          left: "3px",
-                          right: "3px",
-                        }}
-                        title={`${e.title} — ${e.feedName}${e.location ? ` · ${e.location}` : ""}`}
-                      >
-                        <div className="t">{e.title}</div>
-                        {(end - start) * (HOUR_H / 60) > 34 && (
-                          <div className="time">
-                            {formatTime(e.startTime!)} – {formatTime(e.endTime ?? minutesToTime(start + 60))}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
                 {date === today && <div className="tg-now" style={{ top: (nowMinutes / 60) * HOUR_H }} />}
               </div>
             );

@@ -2,7 +2,7 @@
 // get a public share link. Images preview inline; everything else downloads.
 
 import type { FileRec } from "@cal/api-client";
-import { File as FileIcon, FileText, FileImage, FileArchive, FileAudio, FileVideo, Link2, Tag, Trash2, Upload, X } from "lucide-react";
+import { File as FileIcon, FileText, FileImage, FileArchive, FileAudio, FileVideo, Tag, Trash2, Upload, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PageHeader } from "../components/PageHeader";
 import { reportErr, usePlanner } from "../stores/planner";
@@ -81,27 +81,6 @@ export function FilesPage() {
     }
   }
 
-  async function toggleShare(f: FileRec) {
-    const on = !f.shareToken;
-    try {
-      const { shareToken } = await api.shareFile(f.id, on);
-      setFiles((fs) => fs.map((x) => (x.id === f.id ? { ...x, shareToken: shareToken ?? undefined } : x)));
-      if (shareToken) {
-        const url = `${api.remote || location.origin}/api/shared/files/${shareToken}`;
-        try {
-          await navigator.clipboard.writeText(url);
-          toast("Share link copied");
-        } catch {
-          toast(`Share link: ${url}`);
-        }
-      } else {
-        toast("Sharing off");
-      }
-    } catch {
-      toast("Share failed");
-    }
-  }
-
   async function remove(f: FileRec) {
     try {
       await api.deleteFile(f.id);
@@ -170,7 +149,7 @@ export function FilesPage() {
           {files.length === 0 ? (
             <div className="files-empty">
               <Upload size={22} strokeWidth={1.5} />
-              <p>Drop files here, or click Upload. 20 MB each, quota in Settings.</p>
+              <p>Drop files here, or click Upload. 20 MB each.</p>
             </div>
           ) : visible.length === 0 ? (
             <div className="files-empty">
@@ -186,7 +165,7 @@ export function FilesPage() {
                     <button
                       type="button"
                       className="files-main"
-                      onClick={() => (f.mime.startsWith("image/") ? setPreview(f) : window.open(api.assetUrl(`/api/files/${f.name}`), "_blank"))}
+                      onClick={() => (f.mime.startsWith("image/") ? setPreview(f) : window.open(`/api/files/${f.name}`, "_blank"))}
                       aria-label={`Open ${f.origName}`}
                     >
                       <Icon size={18} strokeWidth={1.8} />
@@ -212,15 +191,6 @@ export function FilesPage() {
                       onClick={() => setTagEdit(f)}
                     >
                       <Tag size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className={`icon-btn ${f.shareToken ? "share-on" : ""}`}
-                      aria-label={f.shareToken ? "Copy public link" : "Create public link"}
-                      title={f.shareToken ? "Shared — copies the link" : "Create a public link"}
-                      onClick={() => void toggleShare(f)}
-                    >
-                      <Link2 size={14} />
                     </button>
                     <button type="button" className="icon-btn" aria-label={`Delete ${f.origName}`} onClick={() => void remove(f)}>
                       <Trash2 size={14} />
@@ -248,7 +218,7 @@ export function FilesPage() {
           <button type="button" className="files-preview-close" aria-label="Close preview">
             <X size={20} />
           </button>
-          <img src={api.assetUrl(`/api/files/${preview.name}`)} alt={preview.origName} onClick={(e) => e.stopPropagation()} />
+          <img src={`/api/files/${preview.name}`} alt={preview.origName} onClick={(e) => e.stopPropagation()} />
         </div>
       )}
     </>

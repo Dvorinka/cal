@@ -1,6 +1,5 @@
 // Package app composes the Cal API: store connection, background sync loops,
-// and the HTTP handler. cmd/server serves it over TCP; apps/desktop mounts
-// it inside a Wails window without a listener.
+// and the HTTP handler. cmd/server serves it over TCP.
 package app
 
 import (
@@ -30,11 +29,8 @@ func New(ctx context.Context, databaseURL, dataDir string) (http.Handler, func()
 		return nil, nil, err
 	}
 	s := store.New(db)
-	go httpapi.RefreshFeedsLoop(context.Background(), s, 30*time.Minute)
 	go httpapi.PushLoop(context.Background(), s, time.Minute)
 	go caldavLoop(context.Background(), s)
-	go httpapi.GoogleSyncLoop(context.Background(), s, 15*time.Minute)
-	go httpapi.GitHubSyncLoop(context.Background(), s, 15*time.Minute)
 	go httpapi.BackupLoop(context.Background(), s, dataDir)
 
 	router := httpapi.New(s, calendar.NewHolidayCache())

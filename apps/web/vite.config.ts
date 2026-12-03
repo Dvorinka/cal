@@ -7,7 +7,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, ".");
   return {
     // Playwright specs live in e2e/ — vitest runs only src.
-    test: { exclude: ["e2e/**", "node_modules/**", "android/**"] },
+    test: { exclude: ["e2e/**", "node_modules/**"] },
     plugins: [
       react(),
       tailwindcss(),
@@ -35,14 +35,7 @@ export default defineConfig(({ mode }) => {
           ]
         },
         workbox: {
-          importScripts: ["/sw-push.js"],
-          runtimeCaching: [
-            {
-              urlPattern: ({ url }) => url.pathname.startsWith("/api/entries") || url.pathname.startsWith("/api/holidays"),
-              handler: "NetworkFirst",
-              options: { cacheName: "cal-api" }
-            }
-          ]
+          importScripts: ["/sw-push.js"]
         }
       })
     ],

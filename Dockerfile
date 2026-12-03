@@ -1,9 +1,7 @@
 # syntax=docker/dockerfile:1
-# Cal — all-in-one image: web build → headless server binary → slim runtime.
-# One container serves the SPA + API and runs an embedded Postgres unless
-# DATABASE_URL points at an external one.
+# Cal — web build → Go server binary → slim runtime. Needs an external
+# Postgres (DATABASE_URL); see docker-compose.yml.
 
-# ---- web build ----
 FROM node:22-alpine AS web
 WORKDIR /src
 COPY package.json package-lock.json ./
@@ -14,18 +12,13 @@ COPY packages/api-client packages/api-client
 COPY apps/web apps/web
 RUN npm run build -w @cal/web
 
-# ---- server build (headless desktop target: API + SPA + embedded Postgres) ----
 FROM golang:1.26 AS server
 WORKDIR /src
-COPY apps/api/go.mod apps/api/go.sum apps/api/
-COPY apps/desktop/go.mod apps/desktop/go.sum apps/desktop/
-RUN cd apps/desktop && go mod download
-COPY apps/api apps/api
-COPY apps/desktop apps/desktop
-COPY --from=web /src/apps/web/dist apps/desktop/frontend/dist
-RUN cd apps/desktop && go build -tags headless -o /out/cal .
+COPY apps/api/go.mod apps/api/go.sum ./
+RUN go mod download
+COPY apps/api ./
+RUN CGO_ENABLED=0 go build -o /out/cal ./cmd/server
 
-# ---- runtime ----
 FROM debian:bookworm-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates tzdata curl \
@@ -33,21 +26,12 @@ RUN apt-get update \
  && useradd -m -u 10001 cal \
  && mkdir -p /data && chown cal:cal /data
 COPY --from=server /out/cal /usr/local/bin/cal
+COPY --from=web /src/apps/web/dist /app/web
 USER cal
-ENV HOME=/home/cal DATA_DIR=/data PORT=8080
-
-# Pre-warm the embedded Postgres binary cache into the image so the first
-# container boot needs no network. Health check passing proves the download
-# and extraction completed before the process is stopped.
-RUN (cal & echo $! > /tmp/cal.pid); \
-    for i in $(seq 1 300); do \
-      curl -fsS http://localhost:8080/api/health >/dev/null 2>&1 && break; \
-      sleep 1; \
-    done; \
-    kill "$(cat /tmp/cal.pid)" 2>/dev/null; exit 0
+ENV DATA_DIR=/data WEB_DIR=/app/web PORT=8080
 
 EXPOSE 8080
 VOLUME /data
-HEALTHCHECK --start-period=120s --interval=30s --timeout=5s \
+HEALTHCHECK --start-period=30s --interval=30s --timeout=5s \
   CMD curl -fsS http://localhost:8080/api/health || exit 1
 CMD ["cal"]

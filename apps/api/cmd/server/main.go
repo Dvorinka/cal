@@ -24,6 +24,11 @@ func main() {
 	}
 	defer closeDB()
 
+	// Unset in development, where Vite serves the web app and proxies /api.
+	if dir := os.Getenv("WEB_DIR"); dir != "" {
+		handler = withWeb(handler, dir)
+	}
+
 	addr := ":" + env("PORT", "8080")
 	slog.Info("api listening", "addr", addr)
 	if err := http.ListenAndServe(addr, handler); err != nil {

@@ -7,7 +7,7 @@ import { PageHeader } from "../components/PageHeader";
 import { formatDayShort } from "../lib/date";
 import { reportErr, usePlanner } from "../stores/planner";
 
-const TYPE_LABEL: Record<string, string> = { task: "Task", event: "Event", note: "Note", link: "Link" };
+const TYPE_LABEL: Record<string, string> = { task: "Task", event: "Event", note: "Note" };
 
 export function TrashPage() {
   const api = usePlanner((s) => s.api);

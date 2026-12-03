@@ -1,12 +1,12 @@
 import type { Entry } from "@cal/api-client";
-import { CalendarClock, Check, Link2, Repeat, StickyNote } from "lucide-react";
+import { CalendarClock, Check, Repeat, StickyNote } from "lucide-react";
 import { useState } from "react";
 import { startEntryDrag } from "../lib/dnd";
 import { formatTime } from "../lib/date";
 import { usePlanner } from "../stores/planner";
 import { useUi } from "../stores/ui";
 
-const typeIcon = { task: Check, note: StickyNote, link: Link2, event: CalendarClock } as const;
+const typeIcon = { task: Check, note: StickyNote, event: CalendarClock } as const;
 
 export function EntryChip({ entry, showTime = true }: { entry: Entry; showTime?: boolean }) {
   const openEdit = useUi((state) => state.openEdit);
@@ -27,11 +27,7 @@ export function EntryChip({ entry, showTime = true }: { entry: Entry; showTime?:
       onDragEnd={() => setDragging(false)}
       onClick={(event) => {
         event.stopPropagation();
-        if (entry.type === "link" && entry.linkUrl) {
-          window.open(entry.linkUrl, "_blank", "noopener");
-        } else {
-          openEdit(entry);
-        }
+        openEdit(entry);
       }}
       onContextMenu={(event) => {
         event.preventDefault();
@@ -56,7 +52,6 @@ export function EntryChip({ entry, showTime = true }: { entry: Entry; showTime?:
       {showTime && entry.startTime && <span className="time">{formatTime(entry.startTime)}</span>}
       <span className="title">{entry.title}</span>
       {entry.recur !== "none" && <Repeat size={10} className="rep" />}
-      {entry.type === "link" && <Link2 size={10} className="rep" />}
     </button>
   );
 }

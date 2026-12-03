@@ -22,7 +22,7 @@ func (s *Server) weeklyReview(c *gin.Context) {
 	c.JSON(http.StatusOK, out)
 }
 
-// weekReview computes the digest — shared by the HTTP route and MCP tool.
+// weekReview computes the digest.
 func (s *Server) weekReview(ctx context.Context, userID string) (gin.H, error) {
 	now := time.Now()
 	from := now.AddDate(0, 0, -6).Format(time.DateOnly)
@@ -110,7 +110,7 @@ type habit struct {
 	LastDone string `json:"lastDone,omitempty"`
 }
 
-// habitStreakList computes streaks — shared by the HTTP route and MCP tool.
+// habitStreakList computes streaks.
 func (s *Server) habitStreakList(ctx context.Context, userID string) ([]habit, error) {
 	entries, err := s.store.ListEntries(ctx, userID, "", "", "")
 	if err != nil {

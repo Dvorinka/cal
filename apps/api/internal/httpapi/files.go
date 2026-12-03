@@ -8,7 +8,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -16,12 +15,14 @@ import (
 	"regexp"
 	"strings"
 
-	"cal/apps/api/internal/store"
-
 	"github.com/gin-gonic/gin"
 )
 
 const maxUploadBytes = 20 << 20 // 20 MB
+
+// inlineExt lists the upload types the browser may display. Anything else,
+// HTML, SVG and scripts above all, is forced to download.
+var inlineExt = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".avif": true, ".pdf": true, ".txt": true}
 
 var reSafeName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,80}$`)
 
@@ -44,22 +45,6 @@ func (s *Server) uploadFile(c *gin.Context) {
 
 	dir := filepath.Join(s.dataDir, "uploads", currentUser(c).ID)
 	dst := filepath.Join(dir, name)
-	// Quota: settings.quota_mb caps the user's upload dir.
-	settings, err := s.store.Settings(c.Request.Context(), currentUser(c).ID)
-	if err == nil && settings.QuotaMB > 0 {
-		if dirSize(dir)+header.Size > int64(settings.QuotaMB)<<20 {
-			c.String(http.StatusInsufficientStorage, "storage quota exceeded")
-			return
-		}
-	}
-	// Optional person attachment — validate ownership before writing anything.
-	personID := nilIfEmptyStr(c.PostForm("personId"))
-	if personID != nil {
-		if _, err := s.store.GetPerson(c.Request.Context(), currentUser(c).ID, *personID); err != nil {
-			c.String(http.StatusBadRequest, "person not found")
-			return
-		}
-	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		c.String(http.StatusInternalServerError, "storage unavailable")
 		return
@@ -74,13 +59,10 @@ func (s *Server) uploadFile(c *gin.Context) {
 	}
 	sha := sha256File(dst)
 	// Dedup: an identical binary already stored for this user wins — drop the
-	// fresh copy, keep the original row (fill person_id if the caller asked).
+	// fresh copy, keep the original row.
 	if sha != "" {
 		if dup, err := s.store.FileByHash(c.Request.Context(), currentUser(c).ID, sha); err == nil {
 			_ = os.Remove(dst)
-			if personID != nil {
-				_ = s.store.AttachFileToPerson(c.Request.Context(), currentUser(c).ID, dup.ID, *personID)
-			}
 			c.JSON(http.StatusOK, gin.H{
 				"id":       dup.ID,
 				"url":      "/api/files/" + dup.Name,
@@ -91,7 +73,7 @@ func (s *Server) uploadFile(c *gin.Context) {
 			return
 		}
 	}
-	rec, err := s.store.CreateFile(c.Request.Context(), currentUser(c).ID, name, header.Filename, mime, header.Size, sha, splitTags(c.PostForm("tags")), nilIfEmptyStr(c.PostForm("workspaceId")), personID)
+	rec, err := s.store.CreateFile(c.Request.Context(), currentUser(c).ID, name, header.Filename, mime, header.Size, sha, splitTags(c.PostForm("tags")), nilIfEmptyStr(c.PostForm("workspaceId")))
 	if err != nil {
 		c.String(http.StatusInternalServerError, "record failed")
 		return
@@ -140,84 +122,14 @@ func (s *Server) deleteFile(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-// shareFile toggles the public share token: on → generates one, off → clears.
-func (s *Server) shareFile(c *gin.Context) {
-	var body struct {
-		On bool `json:"on"`
-	}
-	_ = c.ShouldBindJSON(&body)
-	var token *string
-	if body.On {
-		buf := make([]byte, 20)
-		_, _ = rand.Read(buf)
-		t := hex.EncodeToString(buf)
-		token = &t
-	}
-	if err := s.store.SetFileShare(c.Request.Context(), currentUser(c).ID, c.Param("id"), token); errors.Is(err, store.ErrNotFound) {
-		c.String(http.StatusNotFound, "not found")
-		return
-	} else if err != nil {
-		c.String(http.StatusInternalServerError, "failed")
-		return
-	}
-	if token == nil {
-		c.JSON(http.StatusOK, gin.H{"shareToken": nil})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"shareToken": *token})
-}
-
-// serveSharedFile resolves /api/shared/files/<token> without a session.
-func (s *Server) serveSharedFile(c *gin.Context) {
-	userID, f, err := s.store.FileByShareToken(c.Request.Context(), c.Param("token"))
-	if err != nil {
-		c.String(http.StatusNotFound, "not found")
-		return
-	}
-	path := filepath.Join(s.dataDir, "uploads", userID, f.Name)
-	if _, err := os.Stat(path); err != nil {
-		c.String(http.StatusNotFound, "file gone")
-		return
-	}
-	c.Header("Content-Disposition", `inline; filename="`+strings.NewReplacer(`"`, "", "\r", "", "\n", "").Replace(f.OrigName)+`"`)
-	c.File(path)
-}
-
-// dirSize totals a directory (one level — uploads are flat per user).
-func dirSize(dir string) int64 {
-	var total int64
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return 0
-	}
-	for _, e := range entries {
-		if info, err := e.Info(); err == nil {
-			total += info.Size()
-		}
-	}
-	return total
-}
-
-// storageUsage reports used/limit for the settings UI.
-func (s *Server) storageUsage(c *gin.Context) {
-	userID := currentUser(c).ID
-	settings, err := s.store.Settings(c.Request.Context(), userID)
-	limit := int64(500) << 20
-	if err == nil && settings.QuotaMB > 0 {
-		limit = int64(settings.QuotaMB) << 20
-	}
-	c.JSON(http.StatusOK, gin.H{
-		"usedBytes":  dirSize(filepath.Join(s.dataDir, "uploads", userID)),
-		"quotaBytes": limit,
-	})
-}
-
 func (s *Server) serveFile(c *gin.Context) {
 	name := c.Param("name")
 	if !reSafeName.MatchString(name) {
 		c.String(http.StatusNotFound, "not found")
 		return
 	}
-	path := filepath.Join(s.dataDir, "uploads", currentUser(c).ID, name)
-	c.File(path)
+	if !inlineExt[strings.ToLower(filepath.Ext(name))] {
+		c.Header("Content-Disposition", "attachment")
+	}
+	c.File(filepath.Join(s.dataDir, "uploads", currentUser(c).ID, name))
 }

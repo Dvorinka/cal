@@ -1,48 +1,13 @@
 import type { DashboardStats, Habit, TimeSummary, WeekReview } from "@cal/api-client";
-import {
-  Cake,
-  Check,
-  Crosshair,
-  File,
-  Flame,
-  Heart,
-  Link2,
-  NotebookPen,
-  Pencil,
-  Play,
-  Plus,
-  Sparkles,
-  StickyNote,
-  Timer,
-  UserRound,
-  type LucideIcon,
-} from "lucide-react";
-import { Cloud, CloudDrizzle, CloudFog, CloudLightning, CloudRain, CloudSun, Snowflake, Sun } from "lucide-react";
+import { Check, Crosshair, File, Flame, NotebookPen, Play, Plus, StickyNote, Timer } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { PageHeader } from "../components/PageHeader";
 import { addDays, formatDayShort, formatTime, iso, timeToMinutes, todayIso } from "../lib/date";
-import { moduleOn } from "../lib/modules";
-import { daysLabel, upcomingDates } from "../lib/people";
-import { fetchWeather, weatherIcon, type Weather } from "../lib/weather";
 import { reportErr, usePlanner } from "../stores/planner";
 import { useUi } from "../stores/ui";
 
 const addDaysIso = (date: string, n: number) => iso(addDays(new Date(`${date}T12:00:00`), n));
-
-// Round-number ages that get milestone treatment on the upcoming strip.
-const MILESTONES = new Set([1, 16, 18, 21, 25, 30, 40, 50, 60, 70, 80, 90, 100]);
-
-const WEATHER_ICONS: Record<string, LucideIcon> = {
-  sun: Sun,
-  "cloud-sun": CloudSun,
-  "cloud-fog": CloudFog,
-  "cloud-drizzle": CloudDrizzle,
-  "cloud-rain": CloudRain,
-  "cloud-lightning": CloudLightning,
-  snowflake: Snowflake,
-  cloud: Cloud,
-};
 
 function greeting(now: Date): string {
   const h = now.getHours();
@@ -64,12 +29,7 @@ const JOURNAL_TEMPLATE = `## Journal — {date}
 
 export function TodayPage() {
   const entries = usePlanner((state) => state.entries);
-  const feedEvents = usePlanner((state) => state.feedEvents);
-  const people = usePlanner((state) => state.people);
-  const loadPeople = usePlanner((state) => state.loadPeople);
   const loadEntries = usePlanner((state) => state.loadEntries);
-  const loadFeeds = usePlanner((state) => state.loadFeeds);
-  const loadFeedEvents = usePlanner((state) => state.loadFeedEvents);
   const updateEntry = usePlanner((state) => state.updateEntry);
   const createEntry = usePlanner((state) => state.createEntry);
   const api = usePlanner((state) => state.api);
@@ -80,14 +40,12 @@ export function TodayPage() {
   const selectDate = useUi((state) => state.selectDate);
   const navigate = useNavigate();
   const [now, setNow] = useState(() => new Date());
-  const [weather, setWeather] = useState<Weather | null>(null);
   const [habits, setHabits] = useState<Habit[]>([]);
   const [review, setReview] = useState<WeekReview | null>(null);
   const [focus, setFocus] = useState(false);
   const [activity, setActivity] = useState<Record<string, number>>({});
   const [time, setTime] = useState<TimeSummary | null>(null);
   const [dash, setDash] = useState<DashboardStats | null>(null);
-  const [storage, setStorage] = useState<{ usedBytes: number; quotaBytes: number } | null>(null);
   const activeWorkspace = usePlanner((state) => state.settings.activeWorkspace);
   const today = todayIso();
 
@@ -98,33 +56,15 @@ export function TodayPage() {
 
   useEffect(() => selectDate(today), [today, selectDate]);
 
-  const peopleOn = moduleOn(settings, "people");
-
   // Deep-link landing: ensure entries exist even if the calendar never mounted.
   useEffect(() => {
     void loadEntries({ from: addDaysIso(today, -14), to: addDaysIso(today, 14) });
-    void loadFeeds();
-    if (peopleOn) void loadPeople();
     void api.habits().then(setHabits).catch(reportErr("Could not load habits"));
     void api.weeklyReview().then(setReview).catch(reportErr("Could not load review"));
     void api.activity().then(setActivity).catch(reportErr("Could not load activity"));
     void api.timeSummary().then(setTime).catch(reportErr("Could not load time totals"));
     void api.dashboard(activeWorkspace ?? "").then(setDash).catch(reportErr("Could not load dashboard"));
-    void api.storage().then(setStorage).catch(reportErr("Could not load storage"));
-  }, [today, loadEntries, loadFeeds, loadPeople, api, activeWorkspace, peopleOn]);
-
-  useEffect(() => {
-    if (settings.city) {
-      void fetchWeather(settings.city).then(setWeather).catch(() => setWeather(null));
-    } else {
-      setWeather(null);
-    }
-  }, [settings.city]);
-
-  const feeds = usePlanner((state) => state.feeds);
-  useEffect(() => {
-    if (feeds.length) void loadFeedEvents({ from: today, to: today });
-  }, [feeds.length, today, loadFeedEvents]);
+  }, [today, loadEntries, api, activeWorkspace]);
 
   const dayEntries = useMemo(
     () => entries.filter((e) => e.date === today).sort((a, b) => (timeToMinutes(a.startTime) ?? 9999) - (timeToMinutes(b.startTime) ?? 9999)),
@@ -133,11 +73,9 @@ export function TodayPage() {
   const timed = dayEntries.filter((e) => timeToMinutes(e.startTime) !== undefined);
   const untimedTasks = dayEntries.filter((e) => e.type === "task" && timeToMinutes(e.startTime) === undefined);
   const notes = dayEntries.filter((e) => e.type === "note");
-  const links = dayEntries.filter((e) => e.type === "link");
   const tasksTotal = dayEntries.filter((e) => e.type === "task").length;
   const tasksDone = dayEntries.filter((e) => e.type === "task" && e.completed).length;
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
-  const todaysFeeds = feedEvents.filter((e) => e.date === today);
   const nextUp = timed.find((e) => (timeToMinutes(e.startTime) ?? 0) >= nowMinutes || (timeToMinutes(e.endTime) ?? 0) > nowMinutes);
 
   const current = timed.find((e) => {
@@ -146,26 +84,6 @@ export function TodayPage() {
     return s <= nowMinutes && nowMinutes < en;
   });
   const openTasks = untimedTasks.filter((e) => !e.completed);
-
-  // Birthdays/anniversaries coming up — workspace-scoped like the entries.
-  const upcomingPeople = useMemo(() => {
-    if (!peopleOn) return [];
-    const ws = activeWorkspace ?? "";
-    const scoped =
-      ws === "none" ? people.filter((p) => !p.workspaceId) : ws ? people.filter((p) => p.workspaceId === ws) : people;
-    return upcomingDates(scoped, 14);
-  }, [people, peopleOn, activeWorkspace]);
-
-  // Recently added — newest profiles first, capped at a strip's worth.
-  const recentPeople = useMemo(() => {
-    if (!peopleOn) return [];
-    const ws = activeWorkspace ?? "";
-    const scoped =
-      ws === "none" ? people.filter((p) => !p.workspaceId) : ws ? people.filter((p) => p.workspaceId === ws) : people;
-    return [...scoped].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 6);
-  }, [people, peopleOn, activeWorkspace]);
-
-  const WeatherIcon = weather ? WEATHER_ICONS[weatherIcon(weather.code).icon] : null;
 
   // Track — start a timer linked to a scheduled entry, from the focus pane.
   function track(entryId: string) {
@@ -194,11 +112,6 @@ export function TodayPage() {
         title={now.toLocaleDateString(undefined, { weekday: "long" })}
         sub={now.toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })}
       >
-        {weather && WeatherIcon && (
-          <span className="weather-pill" title={`${settings.city}: ${weatherIcon(weather.code).label}, high ${weather.high}° low ${weather.low}°`}>
-            <WeatherIcon size={13} /> {weather.temp}° · {weather.low}–{weather.high}°
-          </span>
-        )}
         <button type="button" className="btn btn-secondary hide-sm" onClick={() => void openJournal()}>
           <NotebookPen size={14} /> Journal
         </button>
@@ -268,42 +181,6 @@ export function TodayPage() {
                 ))}
               </div>
             )}
-            {upcomingPeople.length > 0 && (
-              <div className="habit-row today-recent">
-                <span className="today-recent-label">Soon</span>
-                {upcomingPeople.map((o) => {
-                  const milestone = o.label === "birthday" && o.turning !== undefined && MILESTONES.has(o.turning);
-                  return (
-                    <button
-                      key={o.id}
-                      type="button"
-                      className={`habit-chip ${o.daysUntil <= 1 || milestone ? "on" : ""}`}
-                      title={`${o.name} · ${o.label}${o.turning ? ` — turns ${o.turning}` : ""}`}
-                      onClick={() => navigate(`/people/${o.personId}`)}
-                    >
-                      {milestone ? <Sparkles size={12} /> : o.label === "birthday" ? <Cake size={12} /> : <Heart size={12} />}
-                      {o.name} <b>{milestone ? `turns ${o.turning} ${daysLabel(o.daysUntil)}` : daysLabel(o.daysUntil)}</b>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            {recentPeople.length > 0 && (
-              <div className="habit-row today-recent">
-                <span className="today-recent-label">New</span>
-                {recentPeople.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className="habit-chip person-chip-mini"
-                    title={`${p.name} — added ${new Date(p.createdAt).toLocaleDateString()}`}
-                    onClick={() => navigate(`/people/${p.id}`)}
-                  >
-                    <UserRound size={12} /> {p.name}
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
         )}
 
@@ -364,28 +241,8 @@ export function TodayPage() {
           <div className="today-cols">
             <section className="panel">
               <h3>Schedule</h3>
-              {timed.length === 0 && todaysFeeds.length === 0 && <p className="panel-empty">No timed entries today.</p>}
+              {timed.length === 0 && <p className="panel-empty">No timed entries today.</p>}
               <ol className="agenda">
-                {todaysFeeds.map((e) => {
-                  const start = timeToMinutes(e.startTime);
-                  const end = timeToMinutes(e.endTime) ?? (start !== undefined ? start + 60 : undefined);
-                  const live = start !== undefined && end !== undefined && start <= nowMinutes && nowMinutes < end;
-                  return (
-                    <li
-                      key={e.id}
-                      className={`agenda-item feed-item color-${e.color} ${live ? "live" : ""}`}
-                      title={`${e.title} — ${e.feedName}${e.location ? ` · ${e.location}` : ""}`}
-                    >
-                      <span className="agenda-time">
-                        {e.startTime ? formatTime(e.startTime) : "all day"}
-                        <i>{e.endTime ? formatTime(e.endTime) : e.feedName}</i>
-                      </span>
-                      {e.image && <img className="agenda-thumb" src={e.image} alt="" loading="lazy" onError={(ev) => { ev.currentTarget.style.display = "none"; }} />}
-                      <span className="agenda-title">{e.title}</span>
-                      {live && <span className="live-pill">Now</span>}
-                    </li>
-                  );
-                })}
                 {timed.map((e) => {
                   const start = timeToMinutes(e.startTime)!;
                   const end = timeToMinutes(e.endTime) ?? start + 60;
@@ -435,29 +292,13 @@ export function TodayPage() {
                 ))}
               </ul>
 
-              {(notes.length > 0 || links.length > 0) && <h3 style={{ marginTop: 18 }}>Notes & links</h3>}
+              {notes.length > 0 && <h3 style={{ marginTop: 18 }}>Notes</h3>}
               <ul className="check-list">
                 {notes.map((e) => (
                   <li key={e.id}>
                     <StickyNote size={13} className="row-ic" />
                     <button type="button" className="row-title" onClick={() => openEdit(e)}>
                       {e.title}
-                    </button>
-                  </li>
-                ))}
-                {links.map((e) => (
-                  <li key={e.id}>
-                    <Link2 size={13} className="row-ic" />
-                    <button
-                      type="button"
-                      className="row-title"
-                      title={e.linkUrl}
-                      onClick={() => (e.linkUrl ? window.open(e.linkUrl, "_blank", "noopener") : openEdit(e))}
-                    >
-                      {e.title}
-                    </button>
-                    <button type="button" className="icon-btn row-edit" aria-label={`Edit ${e.title}`} onClick={() => openEdit(e)}>
-                      <Pencil size={11} />
                     </button>
                   </li>
                 ))}
@@ -535,18 +376,6 @@ export function TodayPage() {
               </section>
             )}
 
-            {storage && storage.quotaBytes > 0 && (
-              <section className="panel">
-                <h3>Storage</h3>
-                <div className="storage-row" title={`${fmtBytes(storage.usedBytes)} of ${fmtBytes(storage.quotaBytes)} used`}>
-                  <div className="meter" aria-hidden>
-                    <i style={{ width: `${Math.min(100, (storage.usedBytes / storage.quotaBytes) * 100)}%` }} />
-                  </div>
-                  <span className="panel-note">{fmtBytes(storage.usedBytes)} / {fmtBytes(storage.quotaBytes)}</span>
-                </div>
-              </section>
-            )}
-
             <section className="panel span-2">
               <h3>Activity</h3>
               <ActivityGrid counts={activity} today={today} />
@@ -565,13 +394,6 @@ function relTime(isoStr: string): string {
   const h = Math.floor(mins / 60);
   if (h < 24) return `${h}h`;
   return `${Math.floor(h / 24)}d`;
-}
-
-function fmtBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 ** 2) return `${Math.round(n / 1024)} KB`;
-  if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MB`;
-  return `${(n / 1024 ** 3).toFixed(2)} GB`;
 }
 
 // ActivityGrid — contributions-style grid, last ~17 weeks, oldest → newest.

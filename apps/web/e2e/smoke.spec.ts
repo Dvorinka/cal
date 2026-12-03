@@ -30,8 +30,8 @@ test.describe("core flows", () => {
     await expect(page.getByPlaceholder(/dentist fri/i)).toBeVisible();
     await page.getByRole("link", { name: "Notes" }).first().click();
     await expect(page.getByRole("heading", { name: "Notes" })).toBeVisible();
-    await page.getByRole("link", { name: "Links" }).first().click();
-    await expect(page.getByRole("heading", { name: "Links" })).toBeVisible();
+    await page.getByRole("link", { name: "Files" }).first().click();
+    await expect(page.getByRole("heading", { name: "Files" })).toBeVisible();
     await page.getByRole("link", { name: "Settings" }).first().click();
     await expect(page.getByRole("heading", { name: "Appearance" })).toBeVisible();
     // Palette opens with ⌘K

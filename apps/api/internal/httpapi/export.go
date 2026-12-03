@@ -1,9 +1,8 @@
 package httpapi
 
-// Export/restore plus the subscribable ICS feed of the user's own entries -
-// the inverse of feed import. The ICS feed is authenticated by the read-only
-// widget token, so the URL can live in a calendar app without exposing full
-// API access.
+// Export/restore plus the subscribable ICS feed of the user's own entries.
+// The ICS feed is authenticated by a read-only token, so the URL can live in a
+// calendar app without exposing full API access.
 
 import (
 	"archive/zip"
@@ -11,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -30,25 +30,53 @@ const (
 	maxRestoreBytes = 512 << 20
 )
 
-// exportPayload is the restore-side view of the /api/export manifest.
-type exportPayload struct {
-	Entries          []store.Entry           `json:"entries"`
-	People           []store.Person          `json:"people"`
-	PersonLinks      []store.PersonRelation  `json:"personLinks"`
-	PersonTimeline   []store.TimelineItem    `json:"personTimeline"`
-	Files            []store.File            `json:"files"`
-	ShoppingLists    []store.ShoppingList    `json:"shoppingLists"`
-	ShoppingSections []store.ShoppingSection `json:"shoppingSections"`
-	ShoppingItems    []store.ShoppingItem    `json:"shoppingItems"`
+// export sends the user's backup as JSON, or with ?format=zip as an archive
+// that also carries every upload binary under files/<stored-name>.
+func (s *Server) export(c *gin.Context) {
+	user := currentUser(c)
+	payload, err := s.store.Backup(c.Request.Context(), user.ID)
+	if err != nil {
+		log.Printf("export: %v", err)
+		c.String(http.StatusInternalServerError, "failed to export")
+		return
+	}
+	payload.User = &user
+	if c.Query("format") != "zip" {
+		c.Header("Content-Disposition", `attachment; filename="cal-export.json"`)
+		c.JSON(http.StatusOK, payload)
+		return
+	}
+	// A row whose binary is missing on disk stays in the manifest (restore
+	// counts it as skipped) but gets no archive member.
+	c.Header("Content-Disposition", `attachment; filename="cal-export.zip"`)
+	c.Header("Content-Type", "application/zip")
+	zw := zip.NewWriter(c.Writer)
+	defer func() { _ = zw.Close() }()
+	manifest, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return
+	}
+	if w, err := zw.Create(exportManifestName); err == nil {
+		_, _ = w.Write(manifest)
+	}
+	dir := filepath.Join(s.dataDir, "uploads", user.ID)
+	for _, f := range payload.Files {
+		if !reSafeName.MatchString(f.Name) {
+			continue
+		}
+		src, err := os.Open(filepath.Join(dir, f.Name))
+		if err != nil {
+			continue
+		}
+		if w, err := zw.Create("files/" + f.Name); err == nil {
+			_, _ = io.Copy(w, src)
+		}
+		_ = src.Close()
+	}
 }
 
-// restoreJSON accepts the /export payload - plain JSON, or the zip archive
-// (cal-export.json manifest + files/<name> binaries) - and re-inserts
-// entries, people, person links, timeline items and file rows. Additive:
-// existing IDs are skipped, so a restore never clobbers current data.
-// ?dry=1 parses the same payload and reports what a restore would merge —
-// counts per collection, existing-ID conflicts, orphaned rows — without
-// writing anything.
+// restoreJSON accepts an export, plain JSON or zip, and merges it. ?dry=1
+// reports what would be merged without writing anything.
 func (s *Server) restoreJSON(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxRestoreBytes)
 	// Spool to a temp file — zip needs io.ReaderAt anyway, and big archives
@@ -72,66 +100,40 @@ func (s *Server) restoreJSON(c *gin.Context) {
 	userID := currentUser(c).ID
 	ctx := c.Request.Context()
 	if c.Query("dry") == "1" {
-		s.previewRestore(c, userID, body, binaries)
-		return
-	}
-	imported, err := s.store.RestoreEntries(ctx, userID, body.Entries)
-	if err != nil {
-		c.String(http.StatusInternalServerError, "restore failed")
-		return
-	}
-	// People first — links, timeline and attachments reference person IDs.
-	people, err := s.store.RestorePeople(ctx, userID, body.People)
-	if err != nil {
-		c.String(http.StatusInternalServerError, "restore failed")
-		return
-	}
-	links, err := s.store.RestorePersonLinks(ctx, userID, body.PersonLinks)
-	if err != nil {
-		c.String(http.StatusInternalServerError, "restore failed")
-		return
-	}
-	timeline, err := s.store.RestorePersonTimeline(ctx, userID, body.PersonTimeline)
-	if err != nil {
-		c.String(http.StatusInternalServerError, "restore failed")
+		counts, err := s.store.RestorePreview(ctx, userID, body)
+		if err != nil {
+			c.String(http.StatusInternalServerError, "preview failed")
+			return
+		}
+		out := gin.H{"dryRun": true}
+		for key, count := range counts {
+			out[key] = count
+		}
+		c.JSON(http.StatusOK, out)
 		return
 	}
 	// Files need their binary in the archive and a free disk name; manifest
-	// rows without a binary are skipped, never restored dangling.
-	kept := s.writeRestoredFiles(ctx, userID, body.Files, binaries)
-	files, err := s.store.RestoreFiles(ctx, userID, kept)
+	// rows without one are skipped, never restored dangling.
+	total := len(body.Files)
+	body.Files = s.writeRestoredFiles(ctx, userID, body.Files, binaries)
+	counts, err := s.store.Restore(ctx, userID, body)
 	if err != nil {
+		log.Printf("restore: %v", err)
 		c.String(http.StatusInternalServerError, "restore failed")
 		return
 	}
-	// Shopping: lists first, then children — they only attach to owned lists.
-	shopLists, err := s.store.RestoreShoppingLists(ctx, userID, body.ShoppingLists)
-	if err != nil {
-		c.String(http.StatusInternalServerError, "restore failed")
-		return
+	out := gin.H{"filesSkipped": total - counts["files"]}
+	for key, count := range counts {
+		out[key] = count
 	}
-	shopSections, err := s.store.RestoreShoppingSections(ctx, userID, body.ShoppingSections)
-	if err != nil {
-		c.String(http.StatusInternalServerError, "restore failed")
-		return
-	}
-	shopItems, err := s.store.RestoreShoppingItems(ctx, userID, body.ShoppingItems)
-	if err != nil {
-		c.String(http.StatusInternalServerError, "restore failed")
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{
-		"restored": imported, "people": people, "links": links, "timeline": timeline,
-		"files": files, "filesSkipped": len(body.Files) - files,
-		"shoppingLists": shopLists, "shoppingSections": shopSections, "shoppingItems": shopItems,
-	})
+	c.JSON(http.StatusOK, out)
 }
 
 // parseExportPayload decodes a restore body — plain JSON or the zip archive —
 // into the manifest plus the binaries map (zip restores only). Reads the
 // spooled file; zip binaries stay lazily attached until the caller closes it.
-func parseExportPayload(f *os.File, size int64) (exportPayload, map[string]*zip.File, bool) {
-	var body exportPayload
+func parseExportPayload(f *os.File, size int64) (store.Backup, map[string]*zip.File, bool) {
+	var body store.Backup
 	var binaries map[string]*zip.File
 	head := make([]byte, 4)
 	_, _ = f.ReadAt(head, 0)
@@ -164,162 +166,13 @@ func parseExportPayload(f *os.File, size int64) (exportPayload, map[string]*zip.
 			return body, nil, false
 		}
 	}
-	if len(body.Entries) == 0 && len(body.People) == 0 && len(body.PersonLinks) == 0 &&
-		len(body.PersonTimeline) == 0 && len(body.Files) == 0 && len(body.ShoppingLists) == 0 &&
-		len(body.ShoppingSections) == 0 && len(body.ShoppingItems) == 0 {
+	if len(body.Workspaces)+len(body.Boards)+len(body.Entries)+len(body.TimeEntries)+len(body.Files) == 0 {
 		return body, nil, false
 	}
-	if len(body.Entries) > 50000 || len(body.People) > 20000 {
+	if len(body.Entries) > 50000 || len(body.TimeEntries) > 100000 {
 		return body, nil, false
 	}
 	return body, binaries, true
-}
-
-// previewRestore reports what a restore would merge — without writing.
-// "new" = rows that would be inserted; "existing" = skipped by id-conflict;
-// "orphaned" = links/timeline items whose person isn't local or in the
-// payload; files also report rows missing their binary in the archive.
-func (s *Server) previewRestore(c *gin.Context, userID string, body exportPayload, binaries map[string]*zip.File) {
-	ctx := c.Request.Context()
-
-	entryIDs := make([]string, 0, len(body.Entries))
-	for _, e := range body.Entries {
-		if e.ID != "" && e.Title != "" && e.Type != "" && e.Date != "" {
-			entryIDs = append(entryIDs, e.ID)
-		}
-	}
-	entryExisting, _ := s.store.ExistingIDs(ctx, "entries", userID, entryIDs)
-
-	personIDs := make([]string, 0, len(body.People))
-	payloadPersons := map[string]bool{}
-	for _, p := range body.People {
-		if p.ID != "" && p.Name != "" {
-			personIDs = append(personIDs, p.ID)
-			payloadPersons[p.ID] = true
-		}
-	}
-	personExisting, _ := s.store.ExistingIDs(ctx, "people", userID, personIDs)
-	localPersons, _ := s.store.ExistingIDs(ctx, "people", userID, func() []string {
-		ids := make([]string, 0, len(body.PersonLinks)+len(body.PersonTimeline))
-		for _, l := range body.PersonLinks {
-			ids = append(ids, l.PersonID, l.OtherID)
-		}
-		for _, t := range body.PersonTimeline {
-			ids = append(ids, t.PersonID)
-		}
-		return ids
-	}())
-	personKnown := func(id string) bool { return payloadPersons[id] || localPersons[id] }
-
-	linkExisting, _ := s.store.ExistingPersonLinks(ctx, userID, body.PersonLinks)
-	linkOrphans, linkValid := 0, 0
-	for _, l := range body.PersonLinks {
-		if l.PersonID == "" || l.OtherID == "" || l.Kind == "" || l.PersonID == l.OtherID ||
-			!personKnown(l.PersonID) || !personKnown(l.OtherID) {
-			linkOrphans++
-			continue
-		}
-		linkValid++
-	}
-
-	timelineIDs := make([]string, 0, len(body.PersonTimeline))
-	tlOrphans := 0
-	for _, t := range body.PersonTimeline {
-		if t.ID == "" || t.PersonID == "" || t.Title == "" || !personKnown(t.PersonID) {
-			tlOrphans++
-			continue
-		}
-		timelineIDs = append(timelineIDs, t.ID)
-	}
-	tlExisting, _ := s.store.ExistingIDs(ctx, "person_timeline", userID, timelineIDs)
-
-	fileIDs := make([]string, 0, len(body.Files))
-	fileNames := make([]string, 0, len(body.Files))
-	fileHashes := make([]string, 0, len(body.Files))
-	for _, f := range body.Files {
-		if f.ID != "" && f.Name != "" && reSafeName.MatchString(f.Name) {
-			fileIDs = append(fileIDs, f.ID)
-			fileNames = append(fileNames, f.Name)
-			if f.Sha256 != "" {
-				fileHashes = append(fileHashes, f.Sha256)
-			}
-		}
-	}
-	fileExistingIDs, _ := s.store.ExistingIDs(ctx, "files", userID, fileIDs)
-	fileTakenNames, _ := s.store.ExistingFileNames(ctx, userID, fileNames)
-	fileKnownHashes, _ := s.store.ExistingFileHashes(ctx, userID, fileHashes)
-	fileNew, fileNoBinary, fileExisting, fileInvalid := 0, 0, 0, 0
-	for _, f := range body.Files {
-		if f.ID == "" || f.Name == "" || !reSafeName.MatchString(f.Name) {
-			fileInvalid++
-			continue
-		}
-		if fileExistingIDs[f.ID] || fileTakenNames[f.Name] {
-			fileExisting++
-			continue
-		}
-		// Restorable with an archive binary or an on-disk twin (hardlink).
-		if _, ok := binaries[f.Name]; !ok && !fileKnownHashes[f.Sha256] {
-			fileNoBinary++
-			continue
-		}
-		fileNew++
-	}
-
-	// Shopping: children are orphaned when their list is neither already
-	// stored nor part of this payload.
-	shopListIDs := make([]string, 0, len(body.ShoppingLists))
-	payloadLists := map[string]bool{}
-	for _, l := range body.ShoppingLists {
-		if l.ID != "" && l.Name != "" {
-			shopListIDs = append(shopListIDs, l.ID)
-			payloadLists[l.ID] = true
-		}
-	}
-	shopListExisting, _ := s.store.ExistingShoppingIDs(ctx, "shopping_lists", userID, shopListIDs)
-	refLists := make([]string, 0, len(body.ShoppingSections)+len(body.ShoppingItems))
-	for _, sc := range body.ShoppingSections {
-		refLists = append(refLists, sc.ListID)
-	}
-	for _, it := range body.ShoppingItems {
-		refLists = append(refLists, it.ListID)
-	}
-	ownedLists, _ := s.store.OwnedShoppingListIDs(ctx, userID, refLists)
-	listKnown := func(id string) bool { return payloadLists[id] || ownedLists[id] }
-
-	secIDs := make([]string, 0, len(body.ShoppingSections))
-	secOrphans := 0
-	for _, sc := range body.ShoppingSections {
-		if sc.ID == "" || sc.ListID == "" || sc.Name == "" || !listKnown(sc.ListID) {
-			secOrphans++
-			continue
-		}
-		secIDs = append(secIDs, sc.ID)
-	}
-	secExisting, _ := s.store.ExistingShoppingIDs(ctx, "shopping_sections", userID, secIDs)
-
-	itemIDs := make([]string, 0, len(body.ShoppingItems))
-	itemOrphans := 0
-	for _, it := range body.ShoppingItems {
-		if it.ID == "" || it.ListID == "" || it.Name == "" || !listKnown(it.ListID) {
-			itemOrphans++
-			continue
-		}
-		itemIDs = append(itemIDs, it.ID)
-	}
-	itemExisting, _ := s.store.ExistingShoppingIDs(ctx, "shopping_items", userID, itemIDs)
-
-	c.JSON(http.StatusOK, gin.H{
-		"dryRun":           true,
-		"entries":          gin.H{"total": len(body.Entries), "new": len(entryIDs) - len(entryExisting), "existing": len(entryExisting), "invalid": len(body.Entries) - len(entryIDs)},
-		"people":           gin.H{"total": len(body.People), "new": len(personIDs) - len(personExisting), "existing": len(personExisting), "invalid": len(body.People) - len(personIDs)},
-		"links":            gin.H{"total": len(body.PersonLinks), "new": linkValid - linkExisting, "existing": linkExisting, "orphaned": linkOrphans},
-		"timeline":         gin.H{"total": len(body.PersonTimeline), "new": len(timelineIDs) - len(tlExisting), "existing": len(tlExisting), "orphaned": tlOrphans},
-		"files":            gin.H{"total": len(body.Files), "new": fileNew, "existing": fileExisting, "noBinary": fileNoBinary, "invalid": fileInvalid},
-		"shoppingLists":    gin.H{"total": len(body.ShoppingLists), "new": len(shopListIDs) - len(shopListExisting), "existing": len(shopListExisting), "invalid": len(body.ShoppingLists) - len(shopListIDs)},
-		"shoppingSections": gin.H{"total": len(body.ShoppingSections), "new": len(secIDs) - len(secExisting), "existing": len(secExisting), "orphaned": secOrphans},
-		"shoppingItems":    gin.H{"total": len(body.ShoppingItems), "new": len(itemIDs) - len(itemExisting), "existing": len(itemExisting), "orphaned": itemOrphans},
-	})
 }
 
 // writeRestoredFiles unpacks archive binaries to the uploads dir and returns
@@ -400,7 +253,7 @@ func (s *Server) exportICS(c *gin.Context) {
 	}
 	events := make([]ical.Event, 0, len(entries))
 	for _, e := range entries {
-		if e.Type == "note" || e.Type == "link" {
+		if e.Type == "note" {
 			continue
 		}
 		events = append(events, entryToEvent(e, loc))

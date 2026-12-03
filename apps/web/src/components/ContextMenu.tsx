@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, Link2, Pencil, RotateCcw, Timer, Trash2 } from "lucide-react";
+import { Check, Pencil, RotateCcw, Timer, Trash2 } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { usePlanner } from "../stores/planner";
 import { useUi } from "../stores/ui";
@@ -41,7 +41,6 @@ export function ContextMenu() {
   }, [menu, setMenu]);
 
   const entry = menu?.entry;
-  const isLink = entry?.type === "link" && Boolean(entry.linkUrl);
 
   return (
     <AnimatePresence>
@@ -92,17 +91,6 @@ export function ContextMenu() {
           {entry.type === "task" && settings.defaultRate != null && (
             <button type="button" onClick={() => startTimer({ entryId: entry.id, billable: true })}>
               <Timer size={14} /> Billable timer (${settings.defaultRate}/h)
-            </button>
-          )}
-          {isLink && (
-            <button
-              type="button"
-              onClick={() => {
-                window.open(entry.linkUrl, "_blank", "noopener,noreferrer");
-                setMenu(undefined);
-              }}
-            >
-              <Link2 size={14} /> Open link
             </button>
           )}
           <div className="sep" />

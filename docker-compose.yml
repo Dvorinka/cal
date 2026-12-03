@@ -4,17 +4,11 @@
 #   docker compose up -d --build
 #
 # App serves http://localhost:8080 (UI + API). Two volumes: cal-pg holds the
-# database, cal-data holds uploads and backups — back up both. Rather run a
-# single container? The image has embedded Postgres: drop DATABASE_URL and
-# the db service, and only cal-data is used (that is what install.sh-free
-# `docker run` setups get by default).
+# database, cal-data holds uploads and backups — back up both.
 
 services:
   cal:
-    # `docker compose up -d` pulls the release image; `--build` builds locally.
     build: .
-    image: ghcr.io/dvorinka/cal:${CAL_VERSION:-latest}
-    pull_policy: missing
     environment:
       DATABASE_URL: postgres://cal:${POSTGRES_PASSWORD:?put POSTGRES_PASSWORD in .env}@db:5432/cal?sslmode=disable
       SESSION_SECURE: "false" # set true when serving over https

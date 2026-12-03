@@ -1,6 +1,6 @@
-import type { Entry, Person } from "@cal/api-client";
+import type { Entry } from "@cal/api-client";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowRight, CalendarDays, Check, FolderOpen, Link2, Moon, Plus, Search, StickyNote, Sun, Kanban, UserRound } from "lucide-react";
+import { ArrowRight, CalendarDays, Check, FolderOpen, Moon, Plus, Search, StickyNote, Sun, Kanban } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { formatDayShort } from "../lib/date";
@@ -35,7 +35,6 @@ export function CommandPalette() {
   const [results, setResults] = useState<Entry[]>([]);
   const [fileResults, setFileResults] = useState<{ id: string; origName: string; name: string }[]>([]);
   const [boardResults, setBoardResults] = useState<{ id: string; name: string }[]>([]);
-  const [peopleResults, setPeopleResults] = useState<Person[]>([]);
   const [cursor, setCursor] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -88,26 +87,6 @@ export function CommandPalette() {
         run: () => {
           close();
           navigate("/notes");
-        },
-      },
-      {
-        id: "links",
-        label: "Go to links",
-        icon: <ArrowRight size={15} />,
-        module: "links",
-        run: () => {
-          close();
-          navigate("/links");
-        },
-      },
-      {
-        id: "mail",
-        label: "Go to mail",
-        icon: <ArrowRight size={15} />,
-        module: "mail",
-        run: () => {
-          close();
-          navigate("/mail");
         },
       },
       {
@@ -171,16 +150,6 @@ export function CommandPalette() {
         },
       },
       {
-        id: "people",
-        label: "Go to people",
-        icon: <ArrowRight size={15} />,
-        module: "people",
-        run: () => {
-          close();
-          navigate("/people");
-        },
-      },
-      {
         id: "time",
         label: "Go to time tracking",
         icon: <ArrowRight size={15} />,
@@ -201,60 +170,12 @@ export function CommandPalette() {
         },
       },
       {
-        id: "shopping",
-        label: "Go to shopping",
-        icon: <ArrowRight size={15} />,
-        module: "shopping",
-        run: () => {
-          close();
-          navigate("/shopping");
-        },
-      },
-      {
         id: "review",
         label: "Go to weekly review",
         icon: <ArrowRight size={15} />,
         run: () => {
           close();
           navigate("/review");
-        },
-      },
-      {
-        id: "connections",
-        label: "Go to connections",
-        icon: <ArrowRight size={15} />,
-        run: () => {
-          close();
-          navigate("/connections");
-        },
-      },
-      {
-        id: "agents",
-        label: "Go to agents",
-        icon: <ArrowRight size={15} />,
-        run: () => {
-          close();
-          navigate("/agent");
-        },
-      },
-      {
-        id: "tree",
-        label: "Go to family tree",
-        icon: <ArrowRight size={15} />,
-        module: "people",
-        run: () => {
-          close();
-          navigate("/people/tree");
-        },
-      },
-      {
-        id: "github",
-        label: "Go to GitHub",
-        icon: <ArrowRight size={15} />,
-        module: "github",
-        run: () => {
-          close();
-          navigate("/github");
         },
       },
       {
@@ -334,9 +255,8 @@ export function CommandPalette() {
         setResults(out.entries);
         setFileResults(out.files);
         setBoardResults(out.boards ?? []);
-        setPeopleResults(out.people ?? []);
       } catch {
-        // Offline: fall back to the locally cached entries.
+        // Search failed: match the entries already loaded.
         const q = query.trim().toLowerCase();
         setResults(
           usePlanner
@@ -360,16 +280,14 @@ export function CommandPalette() {
     return allowed.filter((action) => action.label.toLowerCase().includes(q));
   }, [actions, query, settings]);
 
-  const peopleOn = moduleOn(settings, "people");
   const items = useMemo(
     () => [
       ...filteredActions.map((action) => ({ kind: "action" as const, action })),
       ...results.map((entry) => ({ kind: "entry" as const, entry })),
-      ...(peopleOn ? peopleResults.map((person) => ({ kind: "person" as const, person })) : []),
       ...fileResults.map((file) => ({ kind: "file" as const, file })),
       ...boardResults.map((board) => ({ kind: "board" as const, board })),
     ],
-    [filteredActions, results, fileResults, boardResults, peopleResults, peopleOn],
+    [filteredActions, results, fileResults, boardResults],
   );
 
   useEffect(() => setCursor(0), [items.length]);
@@ -385,13 +303,10 @@ export function CommandPalette() {
       item.action.run();
     } else if (item.kind === "file") {
       close();
-      window.open(api.assetUrl(`/api/files/${item.file.name}`), "_blank");
+      window.open(`/api/files/${item.file.name}`, "_blank");
     } else if (item.kind === "board") {
       close();
       navigate(`/boards/${item.board.id}`);
-    } else if (item.kind === "person") {
-      close();
-      navigate(`/people/${item.person.id}`);
     } else {
       close();
       selectDate(item.entry.date);
@@ -464,7 +379,7 @@ export function CommandPalette() {
               {results.length > 0 && <div className="palette-group">Entries</div>}
               {results.map((entry) => {
                 const index = filteredActions.length + results.indexOf(entry);
-                const Icon = entry.type === "note" ? StickyNote : entry.type === "link" ? Link2 : Check;
+                const Icon = entry.type === "note" ? StickyNote : Check;
                 return (
                   <button
                     key={entry.id}
@@ -481,27 +396,9 @@ export function CommandPalette() {
                   </button>
                 );
               })}
-              {peopleOn && peopleResults.length > 0 && <div className="palette-group">People</div>}
-              {peopleOn &&
-                peopleResults.map((person) => {
-                  const index = filteredActions.length + results.length + peopleResults.indexOf(person);
-                  return (
-                    <button
-                      key={person.id}
-                      type="button"
-                      className={`palette-item ${cursor === index ? "active" : ""}`}
-                      onMouseEnter={() => setCursor(index)}
-                      onClick={() => choose(index)}
-                    >
-                      <span className="icon"><UserRound size={14} /></span>
-                      {person.name}
-                      {person.relation && <span className="meta">{person.relation}</span>}
-                    </button>
-                  );
-                })}
               {fileResults.length > 0 && <div className="palette-group">Files</div>}
               {fileResults.map((file) => {
-                const index = filteredActions.length + results.length + (peopleOn ? peopleResults.length : 0) + fileResults.indexOf(file);
+                const index = filteredActions.length + results.length + fileResults.indexOf(file);
                 return (
                   <button
                     key={file.id}
@@ -518,7 +415,7 @@ export function CommandPalette() {
               {boardResults.length > 0 && <div className="palette-group">Boards</div>}
               {boardResults.map((board) => {
                 const index =
-                  filteredActions.length + results.length + (peopleOn ? peopleResults.length : 0) + fileResults.length + boardResults.indexOf(board);
+                  filteredActions.length + results.length + fileResults.length + boardResults.indexOf(board);
                 return (
                   <button
                     key={board.id}
@@ -536,8 +433,7 @@ export function CommandPalette() {
                 filteredActions.length === 0 &&
                 results.length === 0 &&
                 fileResults.length === 0 &&
-                boardResults.length === 0 &&
-                (!peopleOn || peopleResults.length === 0) && (
+                boardResults.length === 0 && (
                   <div className="palette-empty">No matches for “{query.trim()}”</div>
                 )}
             </div>

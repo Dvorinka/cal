@@ -48,22 +48,17 @@ func writeBackups(ctx context.Context, s *store.Store, dataDir string) error {
 	}
 	day := time.Now().Format("2006-01-02")
 	for _, userID := range userIDs {
-		settings, _ := s.Settings(ctx, userID)
-		entries, err := s.ListEntries(ctx, userID, "", "", "")
+		// File rows are listed for completeness; the binaries already live in
+		// uploads/ and are not duplicated 14× into backups.
+		backup, err := s.Backup(ctx, userID)
 		if err != nil {
+			log.Printf("backup %s: %v", userID, err)
 			continue
 		}
-		people, _ := s.ListPeople(ctx, userID)
-		links, _ := s.AllPersonRelations(ctx, userID)
-		timeline, _ := s.AllTimeline(ctx, userID)
-		// File rows are listed for completeness; the binaries already live in
-		// uploads/ and are not duplicated 14× into backups. A JSON-only restore
-		// skips file rows (no binaries in the archive).
-		files, _ := s.ListFiles(ctx, userID)
-		payload, _ := json.MarshalIndent(map[string]any{
-			"userId": userID, "settings": settings, "entries": entries, "exportedAt": time.Now(),
-			"people": people, "personLinks": links, "personTimeline": timeline, "files": files,
-		}, "", "  ")
+		payload, err := json.MarshalIndent(backup, "", "  ")
+		if err != nil {
+			return err
+		}
 		path := filepath.Join(dir, "cal-"+userID+"-"+day+".json")
 		if err := os.WriteFile(path, payload, 0o600); err != nil {
 			return err

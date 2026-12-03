@@ -1,4 +1,4 @@
-import type { Accent, AdminConfig, CarddavAccount, Country, NagerHoliday, RestorePreview, SessionInfo, User, Webhook } from "@cal/api-client";
+import type { Accent, AdminConfig, RestorePreview, SessionInfo, User } from "@cal/api-client";
 import { Bell, BellOff, Copy, Download, FileText, LogOut, Plus, RefreshCw, Trash2, Upload, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
@@ -16,18 +16,12 @@ const timezones: string[] = (() => {
 const SECTIONS: { id: string; label: string; admin?: boolean }[] = [
   { id: "set-appearance", label: "Appearance" },
   { id: "set-general", label: "General" },
-  { id: "set-integrations", label: "Integrations" },
   { id: "set-workspaces", label: "Workspaces" },
   { id: "set-modules", label: "Modules" },
-  { id: "set-feeds", label: "Feeds" },
   { id: "set-calendars", label: "Calendars" },
-  { id: "set-google", label: "Google" },
-  { id: "set-carddav", label: "CardDAV" },
-  { id: "set-webhooks", label: "Webhooks" },
   { id: "set-holidays", label: "Holidays" },
   { id: "set-notifications", label: "Notifications" },
-  { id: "set-mcp", label: "Agents" },
-  { id: "set-widget", label: "Widget" },
+  { id: "set-subscribe", label: "Subscribe" },
   { id: "set-data", label: "Data" },
   { id: "set-account", label: "Account" },
   { id: "set-security", label: "Security" },
@@ -48,21 +42,16 @@ export function SettingsPage() {
   const updateSettings = usePlanner((state) => state.updateSettings);
   const countries = usePlanner((state) => state.countries);
   const entries = usePlanner((state) => state.entries);
-  const feeds = usePlanner((state) => state.feeds);
   const loadEntries = usePlanner((state) => state.loadEntries);
-  const loadFeeds = usePlanner((state) => state.loadFeeds);
-  const addFeed = usePlanner((state) => state.addFeed);
   const accounts = usePlanner((state) => state.accounts);
   const loadAccounts = usePlanner((state) => state.loadAccounts);
   const addAccount = usePlanner((state) => state.addAccount);
   const removeAccount = usePlanner((state) => state.removeAccount);
   const syncAccount = usePlanner((state) => state.syncAccount);
-  const removeFeed = usePlanner((state) => state.removeFeed);
-  const refreshFeed = usePlanner((state) => state.refreshFeed);
   const importIcs = usePlanner((state) => state.importIcs);
   const restore = usePlanner((state) => state.restore);
   const api = usePlanner((state) => state.api);
-  const rotateToken = usePlanner((state) => state.rotateToken);
+  const rotateCalendarToken = usePlanner((state) => state.rotateCalendarToken);
   const toast = usePlanner((state) => state.toast);
   const user = usePlanner((state) => state.user);
   const logout = usePlanner((state) => state.logout);
@@ -71,10 +60,6 @@ export function SettingsPage() {
   const removeWorkspace = usePlanner((state) => state.removeWorkspace);
   const [wsName, setWsName] = useState("");
 
-  const [feedName, setFeedName] = useState("");
-  const [feedUrl, setFeedUrl] = useState("");
-  const [feedKind, setFeedKind] = useState<"calendar" | "links">("calendar");
-  const [adding, setAdding] = useState(false);
   const [pushOn, setPushOn] = useState<boolean>();
   const [davName, setDavName] = useState("");
   const [davUrl, setDavUrl] = useState("");
@@ -83,21 +68,6 @@ export function SettingsPage() {
   const [addingAccount, setAddingAccount] = useState(false);
   const [discovering, setDiscovering] = useState(false);
   const [discovered, setDiscovered] = useState<{ href: string; name: string }[]>([]);
-  const [google, setGoogle] = useState<{ connected: boolean }>();
-  const [cdName, setCdName] = useState("");
-  const [cdUrl, setCdUrl] = useState("");
-  const [cdUser, setCdUser] = useState("");
-  const [cdPass, setCdPass] = useState("");
-  const [cdAccounts, setCdAccounts] = useState<CarddavAccount[]>([]);
-  const [namedayCountries, setNamedayCountries] = useState<string[]>([]);
-  const [nagerCountries, setNagerCountries] = useState<Country[]>([]);
-  const [browseCountry, setBrowseCountry] = useState("");
-  const [browseYear, setBrowseYear] = useState(() => new Date().getFullYear());
-  const [browsed, setBrowsed] = useState<NagerHoliday[] | null>(null);
-  const [browsing, setBrowsing] = useState(false);
-  const [webhooks, setWebhooks] = useState<Webhook[]>([]);
-  const [hookUrl, setHookUrl] = useState("");
-  const [storage, setStorage] = useState<{ usedBytes: number; quotaBytes: number }>();
   const [pushDevices, setPushDevices] = useState<{ id: string; label: string; endpoint: string }[]>([]);
   const [pwCurrent, setPwCurrent] = useState("");
   const [pwNext, setPwNext] = useState("");
@@ -116,17 +86,10 @@ export function SettingsPage() {
 
   useEffect(() => {
     void loadEntries({});
-    void loadFeeds();
     void loadAccounts();
     void api.sessions().then(setSessions).catch(reportErr("Could not load sessions"));
-    void api.webhooks().then(setWebhooks).catch(reportErr("Could not load webhooks"));
-    void api.googleStatus().then(setGoogle).catch(reportErr("Could not load Google status"));
-    void api.storage().then(setStorage).catch(reportErr("Could not load storage"));
     void api.pushSubscriptions().then(setPushDevices).catch(reportErr("Could not load push devices"));
-    void api.carddavAccounts().then(setCdAccounts).catch(reportErr("Could not load addressbooks"));
-    void api.namedayCountries().then(setNamedayCountries).catch(() => setNamedayCountries([]));
-    void api.browseHolidayCountries().then(setNagerCountries).catch(() => setNagerCountries([]));
-  }, [loadEntries, loadFeeds, loadAccounts, api]);
+  }, [loadEntries, loadAccounts, api]);
 
   useEffect(() => {
     const id = route.hash.replace("#", "");
@@ -172,14 +135,13 @@ export function SettingsPage() {
   }
 
   const stats = useMemo(() => {
-    const counts = { task: 0, event: 0, note: 0, link: 0, done: 0 };
+    const counts = { task: 0, event: 0, note: 0, done: 0 };
     for (const entry of entries) {
       if (entry.type === "task") {
         counts.task++;
         if (entry.completed) counts.done++;
       } else if (entry.type === "note") counts.note++;
-      else if (entry.type === "event") counts.event++;
-      else counts.link++;
+      else counts.event++;
     }
     return counts;
   }, [entries]);
@@ -241,68 +203,6 @@ export function SettingsPage() {
     }
   }
 
-  async function submitCarddav() {
-    try {
-      const out = await api.connectCarddav({
-        name: cdName.trim() || undefined,
-        url: cdUrl.trim(),
-        username: cdUser.trim(),
-        password: cdPass,
-      });
-      toast(`Imported ${out.imported} of ${out.found} birthdays`);
-      setCdName(""); setCdUrl(""); setCdUser(""); setCdPass("");
-      void loadEntries({});
-      void api.carddavAccounts().then(setCdAccounts).catch(reportErr("Could not load addressbooks"));
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "CardDAV connect failed");
-    }
-  }
-
-  async function importPeopleFrom(id: string) {
-    try {
-      const out = await api.carddavImportPeople(id);
-      toast(`Imported ${out.imported} of ${out.found} contacts as people`);
-      void usePlanner.getState().loadPeople();
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "People import failed");
-    }
-  }
-
-  async function browseNager() {
-    if (!browseCountry) return;
-    setBrowsing(true);
-    try {
-      setBrowsed(await api.browseHolidays(browseCountry, browseYear));
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "Browse failed");
-      setBrowsed(null);
-    } finally {
-      setBrowsing(false);
-    }
-  }
-
-  async function importNager() {
-    if (!browseCountry) return;
-    try {
-      const out = await api.importHolidays(browseCountry, browseYear);
-      toast(`Imported ${out.imported} of ${out.found} holidays`);
-      void loadEntries({});
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "Import failed");
-    }
-  }
-
-  async function submitWebhook() {
-    try {
-      const hook = await api.addWebhook(hookUrl.trim());
-      setWebhooks((w) => [...w, hook]);
-      setHookUrl("");
-      toast("Webhook added");
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "Failed");
-    }
-  }
-
   async function removePushDevice(id: string) {
     try {
       await api.deletePushSubscription(id);
@@ -313,35 +213,7 @@ export function SettingsPage() {
     }
   }
 
-  async function removeWebhook(id: string) {
-    try {
-      await api.deleteWebhook(id);
-      setWebhooks((w) => w.filter((x) => x.id !== id));
-      toast("Webhook removed");
-    } catch (e) {
-      toast(e instanceof Error ? e.message : "Could not remove webhook");
-    }
-  }
-
-  async function submitFeed() {
-    if (!feedUrl.trim()) return;
-    setAdding(true);
-    const ok = await addFeed({ name: feedName.trim(), url: feedUrl.trim(), kind: feedKind });
-    setAdding(false);
-    if (ok) {
-      setFeedName("");
-      setFeedUrl("");
-    }
-  }
-
-  const origin = api.remote || location.origin;
-  const widgetUrl = `${origin}/widget/today?token=${settings.widgetToken}`;
-  const icsUrl = `${origin}/api/feed.ics?token=${settings.widgetToken}`;
-  const mcpConfig = JSON.stringify(
-    { mcpServers: { cal: { url: `${origin}/api/mcp`, headers: { Authorization: `Bearer ${settings.apiToken}` } } } },
-    null,
-    2,
-  );
+  const icsUrl = `${location.origin}/api/feed.ics?token=${settings.widgetToken}`;
 
   function copy(text: string, what: string) {
     void navigator.clipboard
@@ -443,15 +315,6 @@ export function SettingsPage() {
               />
             </label>
             <label className="field">
-              <span>Weather city</span>
-              <input
-                className="input"
-                placeholder="City — blank hides weather"
-                value={settings.city}
-                onChange={(e) => set({ city: e.target.value })}
-              />
-            </label>
-            <label className="field">
               <span>Default hourly rate</span>
               <input
                 type="number"
@@ -461,32 +324,6 @@ export function SettingsPage() {
                 placeholder="$/h for billable timers"
                 value={settings.defaultRate ?? ""}
                 onChange={(e) => set({ defaultRate: e.target.value === "" ? undefined : Number(e.target.value) })}
-              />
-            </label>
-          </div>
-        </section>
-
-        <section className="panel" id="set-integrations">
-          <h3>Integrations</h3>
-          <div className="settings-grid">
-            <label className="field">
-              <span>GitHub token</span>
-              <input
-                type="password"
-                className="input"
-                placeholder="Personal access token"
-                value={settings.githubToken ?? ""}
-                onChange={(e) => set({ githubToken: e.target.value })}
-              />
-            </label>
-            <label className="field">
-              <span>Invidious instance</span>
-              <input
-                type="url"
-                className="input"
-                placeholder="https://invidious.example"
-                value={settings.invidiousUrl ?? ""}
-                onChange={(e) => set({ invidiousUrl: e.target.value })}
               />
             </label>
           </div>
@@ -553,66 +390,6 @@ export function SettingsPage() {
               );
             })}
           </div>
-        </section>
-
-        <section className="panel" id="set-feeds">
-          <h3>Feeds</h3>
-          <p className="panel-note">
-            Subscribe to iCalendar (.ics) or RSS/Atom URLs — Google Calendar's secret address,
-            iCloud public calendars, blog feeds. "To links" feeds (e.g. a YouTube channel's
-            <code>feeds/videos.xml</code>) save new items as link cards with thumbnails instead.
-          </p>
-          {feeds.map((feed) => (
-            <div key={feed.id} className="feed-row">
-              <span className="swatch" style={{ "--swatch": `var(--c-${feed.color})` } as React.CSSProperties} />
-              <div className="feed-meta">
-                <span className="feed-name">{feed.name}{feed.kind === "links" && <span className="feed-kind">→ links</span>}</span>
-                <span className="feed-url">{feed.url}</span>
-              </div>
-              {feed.fetchedAt && (
-                <span className="feed-age">synced {new Date(feed.fetchedAt).toLocaleTimeString()}</span>
-              )}
-              <button type="button" className="icon-btn" aria-label="Refresh feed" onClick={() => void refreshFeed(feed.id)}>
-                <RefreshCw size={14} />
-              </button>
-              <button type="button" className="icon-btn" aria-label="Delete feed" onClick={() => void removeFeed(feed.id)}>
-                <Trash2 size={14} />
-              </button>
-            </div>
-          ))}
-          <div className="feed-add">
-            <input className="input" placeholder="Name (e.g. Work)" value={feedName} onChange={(e) => setFeedName(e.target.value)} />
-            <input
-              className="input"
-              placeholder="https://calendar.google.com/…/basic.ics"
-              value={feedUrl}
-              onChange={(e) => setFeedUrl(e.target.value)}
-            />
-            <select className="input feed-kind-select" value={feedKind} onChange={(e) => setFeedKind(e.target.value as "calendar" | "links")} aria-label="Feed kind">
-              <option value="calendar">→ calendar</option>
-              <option value="links">→ links</option>
-            </select>
-            <button type="button" className="btn btn-primary" disabled={adding || !feedUrl.trim()} onClick={() => void submitFeed()}>
-              <Plus size={14} /> Add
-            </button>
-          </div>
-          <p className="panel-note" style={{ marginTop: 10 }}>
-            Or import a file once:
-            <input
-              ref={fileRef}
-              type="file"
-              accept=".ics,text/calendar"
-              style={{ display: "none" }}
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) void importIcs(file);
-                e.target.value = "";
-              }}
-            />
-            <button type="button" className="btn btn-secondary" style={{ marginLeft: 8 }} onClick={() => fileRef.current?.click()}>
-              <Upload size={14} /> Import .ics
-            </button>
-          </p>
         </section>
 
         <section className="panel" id="set-calendars">
@@ -694,158 +471,6 @@ export function SettingsPage() {
           </p>
         </section>
 
-        <section className="panel" id="set-google">
-          <h3>Google Calendar</h3>
-          {google === undefined ? null : google.connected ? (
-            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              <span className="feed-name">Connected — events sync every 15 min as the "Google" feed.</span>
-              <span className="spacer" style={{ flex: 1 }} />
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() =>
-                  void api
-                    .googleSync()
-                    .then(() => toast("Synced"))
-                    .catch((e) => toast(e instanceof Error ? e.message : "Sync failed"))
-                }
-              >
-                Sync now
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() =>
-                  void api
-                    .googleDisconnect()
-                    .then(() => { setGoogle({ connected: false }); void loadFeeds(); })
-                    .catch((e) => toast(e instanceof Error ? e.message : "Disconnect failed"))
-                }
-              >
-                Disconnect
-              </button>
-            </div>
-          ) : (
-            <div>
-              <p className="panel-note">
-                Requires <code>GOOGLE_CLIENT_ID</code>/<code>GOOGLE_CLIENT_SECRET</code> on the API
-                (Google Cloud → OAuth consent → Calendar read scope). Events sync read-only into a
-                "Google" feed — toggleable like any other feed.
-              </p>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() =>
-                  void api
-                    .googleConnect()
-                    .then((r) => window.open(r.url, "_blank", "noopener"))
-                    .catch((e) => toast(e instanceof Error ? e.message : "Google not configured"))
-                }
-              >
-                Connect Google
-              </button>
-            </div>
-          )}
-        </section>
-
-        <section className="panel" id="set-carddav">
-          <h3>Birthdays (CardDAV)</h3>
-          <p className="panel-note">
-            Connect an addressbook (Nextcloud contacts, Radicale, Baikal) — contacts with a birthday
-            become yearly all-day events, or full people profiles.
-          </p>
-          {cdAccounts.map((a) => (
-            <div key={a.id} className="feed-row">
-              <div className="feed-meta">
-                <span className="feed-name">{a.name}</span>
-                <span className="feed-url">{a.url}</span>
-              </div>
-              {a.lastSynced && <span className="feed-age">synced {new Date(a.lastSynced).toLocaleDateString()}</span>}
-              <button
-                type="button"
-                className="btn btn-secondary btn-xs"
-                title="Create people profiles from contacts"
-                onClick={() => void importPeopleFrom(a.id)}
-              >
-                <Users size={12} /> As people
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Sync birthdays"
-                title="Re-import birthday events"
-                onClick={() =>
-                  void api
-                    .syncCarddav(a.id)
-                    .then((out) => { toast(`Imported ${out.imported} of ${out.found} birthdays`); void loadEntries({}); })
-                    .catch((e) => toast(e instanceof Error ? e.message : "Sync failed"))
-                }
-              >
-                <RefreshCw size={14} />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Remove addressbook"
-                onClick={() =>
-                  void api
-                    .deleteCarddav(a.id)
-                    .then(() => setCdAccounts((s) => s.filter((x) => x.id !== a.id)))
-                    .catch((e) => toast(e instanceof Error ? e.message : "Remove failed"))
-                }
-              >
-                <Trash2 size={14} />
-              </button>
-            </div>
-          ))}
-          <div className="feed-add" style={{ gridTemplateColumns: "1fr 1fr" }}>
-            <input className="input" placeholder="Name" value={cdName} onChange={(e) => setCdName(e.target.value)} />
-            <input className="input" placeholder="Addressbook URL" value={cdUrl} onChange={(e) => setCdUrl(e.target.value)} />
-            <input className="input" placeholder="Username" value={cdUser} onChange={(e) => setCdUser(e.target.value)} />
-            <input
-              className="input"
-              type="password"
-              placeholder="Password / app password"
-              value={cdPass}
-              onChange={(e) => setCdPass(e.target.value)}
-            />
-          </div>
-          <div style={{ marginTop: 8, display: "flex", justifyContent: "flex-end" }}>
-            <button type="button" className="btn btn-primary" disabled={!cdUrl.trim()} onClick={() => void submitCarddav()}>
-              <Plus size={14} /> Import birthdays
-            </button>
-          </div>
-        </section>
-
-        <section className="panel" id="set-webhooks">
-          <h3>Webhooks</h3>
-          <p className="panel-note">
-            Cal POSTs <code>{"{event, entry}"}</code> to each URL on create/update/delete, signed with
-            HMAC-SHA256 in <code>X-Cal-Signature</code> (verify with the secret shown once).
-          </p>
-          {webhooks.map((w) => (
-            <div key={w.id} className="feed-row">
-              <div className="feed-meta">
-                <span className="feed-name">{w.url}</span>
-                <span className="feed-url">secret: {w.secret}</span>
-              </div>
-              <button type="button" className="icon-btn" aria-label="Remove webhook" onClick={() => void removeWebhook(w.id)}>
-                <Trash2 size={14} />
-              </button>
-            </div>
-          ))}
-          <div className="feed-add">
-            <input className="input" placeholder="https://example.com/hook" value={hookUrl} onChange={(e) => setHookUrl(e.target.value)} />
-            <button type="button" className="btn btn-primary" disabled={!hookUrl.trim()} onClick={() => void submitWebhook()}>
-              <Plus size={14} /> Add
-            </button>
-          </div>
-          <p className="panel-note" style={{ marginTop: 8 }}>
-            Email-to-task: forward mail to <code>POST /api/intake?token=&lt;api token&gt;</code> with
-            {" "}<code>{"{subject, text}"}</code> — lands as a task tagged <code>inbox</code>.
-          </p>
-        </section>
-
         <section className="panel" id="set-holidays">
           <h3>Holidays</h3>
           <div className="settings-grid">
@@ -871,73 +496,7 @@ export function SettingsPage() {
                 ))}
               </select>
             </label>
-            <label className="field">
-              <span>Nameday country</span>
-              <select
-                className="select"
-                value={settings.namedayCountry ?? ""}
-                onChange={(e) => set({ namedayCountry: e.target.value })}
-                title="Default country for nameday lookups in the person editor"
-              >
-                <option value="">All countries</option>
-                {namedayCountries.map((c) => (
-                  <option key={c} value={c}>
-                    {c.toUpperCase()}
-                  </option>
-                ))}
-              </select>
-            </label>
           </div>
-          {nagerCountries.length > 0 && (
-            <div className="nager-browse">
-              <p className="panel-note">
-                Extended coverage — browse public holidays for ~150 countries (date.nager.at) and
-                import them as all-day entries.
-              </p>
-              <div className="feed-add" style={{ gridTemplateColumns: "1fr 110px auto auto" }}>
-                <select
-                  className="select"
-                  value={browseCountry}
-                  aria-label="Holiday country"
-                  onChange={(e) => { setBrowseCountry(e.target.value); setBrowsed(null); }}
-                >
-                  <option value="">Country…</option>
-                  {nagerCountries.map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  className="input"
-                  type="number"
-                  min={1900}
-                  max={2100}
-                  value={browseYear}
-                  aria-label="Year"
-                  onChange={(e) => { setBrowseYear(Number(e.target.value) || browseYear); setBrowsed(null); }}
-                />
-                <button type="button" className="btn btn-secondary" disabled={!browseCountry || browsing} onClick={() => void browseNager()}>
-                  {browsing ? "Loading…" : "Browse"}
-                </button>
-                <button type="button" className="btn btn-primary" disabled={!browseCountry} onClick={() => void importNager()}>
-                  <Download size={14} /> Import
-                </button>
-              </div>
-              {browsed && (
-                <ul className="nager-list">
-                  {browsed.map((h) => (
-                    <li key={`${h.date}-${h.name}`}>
-                      <span className="nager-date">{h.date.slice(5).replace("-", "/")}</span>
-                      {h.name}
-                      {!h.nationalHoliday && <span className="meta-chip">regional</span>}
-                    </li>
-                  ))}
-                  {browsed.length === 0 && <li className="panel-empty">No holidays returned.</li>}
-                </ul>
-              )}
-            </div>
-          )}
         </section>
 
         <section className="panel" id="set-notifications">
@@ -992,65 +551,18 @@ export function SettingsPage() {
           )}
         </section>
 
-        <section className="panel" id="set-mcp">
-          <h3>MCP / API access</h3>
+        <section className="panel" id="set-subscribe">
+          <h3>Subscribe from a calendar app</h3>
           <p className="panel-note">
-            Cal exposes a Model Context Protocol endpoint so assistants (Claude, Devin, others) can read and
-            manage your planner. Token is full-access — keep it private.
-          </p>
-          <div className="token-row">
-            <code className="token">{settings.apiToken}</code>
-            <button type="button" className="icon-btn" aria-label="Copy token" onClick={() => copy(settings.apiToken, "Token")}>
-              <Copy size={14} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Rotate token"
-              onClick={() => void rotateToken("api")}
-            >
-              <RefreshCw size={14} />
-            </button>
-          </div>
-          <pre className="code-block" tabIndex={0}>{mcpConfig}</pre>
-          <div className="agent-actions">
-            <button type="button" className="btn btn-secondary" onClick={() => copy(mcpConfig, "Config")}>
-              <Copy size={14} /> Copy client config
-            </button>
-            <Link className="btn btn-secondary" to="/agent">
-              Tool list
-            </Link>
-          </div>
-        </section>
-
-        <section className="panel" id="set-widget">
-          <h3>Today widget</h3>
-          <p className="panel-note">
-            A minimal read-only agenda for embedding in dashboards (Homepage, Heimdall, an iframe, a TV).
-          </p>
-          <div className="token-row">
-            <code className="token">{widgetUrl}</code>
-            <button type="button" className="icon-btn" aria-label="Copy widget URL" onClick={() => copy(widgetUrl, "URL")}>
-              <Copy size={14} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Rotate widget token"
-              onClick={() => void rotateToken("widget")}
-            >
-              <RefreshCw size={14} />
-            </button>
-          </div>
-          <pre className="code-block" tabIndex={0}>{`<iframe src="${widgetUrl}" style="border:0;width:100%;height:320px"></iframe>`}</pre>
-          <p className="panel-note" style={{ marginTop: 10 }}>
-            Or subscribe to Cal itself in any calendar app — this URL serves a live .ics feed of your tasks and
-            events:
+            This link serves a live .ics feed of your tasks and events. Anyone who has it can read them.
           </p>
           <div className="token-row">
             <code className="token">{icsUrl}</code>
             <button type="button" className="icon-btn" aria-label="Copy feed URL" onClick={() => copy(icsUrl, "URL")}>
               <Copy size={14} />
+            </button>
+            <button type="button" className="icon-btn" aria-label="Rotate calendar link" onClick={() => void rotateCalendarToken()}>
+              <RefreshCw size={14} />
             </button>
           </div>
         </section>
@@ -1058,15 +570,8 @@ export function SettingsPage() {
         <section className="panel" id="set-data">
           <h3>Your data</h3>
           <p className="panel-note">
-            {stats.task} tasks ({stats.done} done), {stats.event} events, {stats.note} notes, {stats.link}{" "}
-            links — stored in your own database. Take them with you any time.
+            {stats.task} tasks ({stats.done} done), {stats.event} events, {stats.note} notes — stored in your own database. Take them with you any time.
           </p>
-          {storage && (
-            <p className="panel-note">
-              Attachments: {(storage.usedBytes / 1048576).toFixed(1)} MB of{" "}
-              {(storage.quotaBytes / 1048576).toFixed(0)} MB used.
-            </p>
-          )}
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <a className="btn btn-secondary" href="/api/export" download>
               <Download size={14} /> Export (JSON)
@@ -1104,34 +609,25 @@ export function SettingsPage() {
                 <strong>{restorePlan.file.name}</strong> — restore merges into your current data:
               </p>
               <ul className="panel-note" style={{ margin: "0 0 10px 18px", padding: 0 }}>
-                <li>
-                  {restorePlan.preview.entries.new} entries
-                  {restorePlan.preview.entries.existing > 0 && ` (${restorePlan.preview.entries.existing} already present)`}
-                </li>
-                {restorePlan.preview.people.total > 0 && (
-                  <li>
-                    {restorePlan.preview.people.new} people
-                    {restorePlan.preview.people.existing > 0 && ` (${restorePlan.preview.people.existing} already present)`}
-                  </li>
-                )}
-                {restorePlan.preview.links.total > 0 && (
-                  <li>
-                    {restorePlan.preview.links.new} relations
-                    {restorePlan.preview.links.orphaned > 0 && ` (${restorePlan.preview.links.orphaned} skipped — person missing)`}
-                  </li>
-                )}
-                {restorePlan.preview.timeline.total > 0 && (
-                  <li>
-                    {restorePlan.preview.timeline.new} timeline items
-                    {restorePlan.preview.timeline.orphaned > 0 && ` (${restorePlan.preview.timeline.orphaned} skipped — person missing)`}
-                  </li>
-                )}
-                {restorePlan.preview.files.total > 0 && (
-                  <li>
-                    {restorePlan.preview.files.new} files
-                    {restorePlan.preview.files.noBinary > 0 && ` (${restorePlan.preview.files.noBinary} skipped — no binary in archive)`}
-                  </li>
-                )}
+                {(
+                  [
+                    ["entries", "entries"],
+                    ["boards", "boards"],
+                    ["columns", "board columns"],
+                    ["timeEntries", "time entries"],
+                    ["workspaces", "workspaces"],
+                    ["files", "files"],
+                  ] as const
+                ).map(([key, label]) => {
+                  const count = restorePlan.preview[key];
+                  if (!count || count.total === 0) return null;
+                  return (
+                    <li key={key}>
+                      {count.new} {label}
+                      {count.existing > 0 && ` (${count.existing} already present)`}
+                    </li>
+                  );
+                })}
               </ul>
               <div style={{ display: "flex", gap: 8 }}>
                 <button

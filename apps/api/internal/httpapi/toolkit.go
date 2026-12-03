@@ -7,18 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 
 	"cal/apps/api/internal/store"
 
-	"context"
-	"encoding/json"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
-	"io"
-	"regexp"
 	"time"
 )
 
@@ -229,93 +224,6 @@ func (s *Server) updateBoard(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-func (s *Server) shareBoard(c *gin.Context) {
-	var body struct {
-		On   bool `json:"on"`
-		Edit bool `json:"edit"`
-	}
-	if err := c.ShouldBindJSON(&body); err != nil {
-		c.String(http.StatusBadRequest, "invalid")
-		return
-	}
-	token, err := s.store.SetBoardShare(c.Request.Context(), currentUser(c).ID, c.Param("id"), body.On, body.Edit)
-	if errors.Is(err, store.ErrNotFound) {
-		c.String(http.StatusNotFound, "not found")
-		return
-	} else if err != nil {
-		c.String(http.StatusInternalServerError, "failed")
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"shareToken": token, "edit": body.Edit && body.On})
-}
-
-// sharedBoardMove lets a write-tier share link move a card between columns.
-// No session — the token is the capability.
-func (s *Server) sharedBoardMove(c *gin.Context) {
-	userID, board, err := s.store.SharedBoardOwner(c.Request.Context(), c.Param("token"))
-	if errors.Is(err, store.ErrNotFound) {
-		c.String(http.StatusNotFound, "not found")
-		return
-	} else if err != nil {
-		c.String(http.StatusInternalServerError, "failed")
-		return
-	}
-	if !board.Editable {
-		c.String(http.StatusForbidden, "view only")
-		return
-	}
-	var body struct {
-		ColumnID *string `json:"columnId"`
-		Position float64 `json:"position"`
-	}
-	if err := c.ShouldBindJSON(&body); err != nil || body.ColumnID == nil {
-		c.String(http.StatusBadRequest, "invalid")
-		return
-	}
-	entryID := c.Param("id")
-	entry, err := s.store.Entry(c.Request.Context(), userID, entryID)
-	if err != nil || entry.BoardID == nil || *entry.BoardID != board.ID {
-		c.String(http.StatusNotFound, "card not found")
-		return
-	}
-	if !s.store.ColumnInBoard(c.Request.Context(), userID, board.ID, *body.ColumnID) {
-		c.String(http.StatusBadRequest, "column not on this board")
-		return
-	}
-	if err := s.store.MoveCard(c.Request.Context(), userID, entryID, board.ID, body.ColumnID, body.Position); err != nil {
-		c.String(http.StatusInternalServerError, "failed")
-		return
-	}
-	// Mirror the authed move: done-ish columns complete, others reopen.
-	cols, _ := s.store.BoardColumns(c.Request.Context(), userID, board.ID)
-	targetDone, sourceDone := false, false
-	for _, col := range cols {
-		if col.ID == *body.ColumnID {
-			targetDone = doneishColumn(col.Name)
-		}
-		if entry.ColumnID != nil && col.ID == *entry.ColumnID {
-			sourceDone = doneishColumn(col.Name)
-		}
-	}
-	if targetDone != sourceDone {
-		done := targetDone
-		_, _ = s.store.UpdateEntry(c.Request.Context(), userID, entryID, store.EntryPatch{Completed: &done})
-	}
-	c.Status(http.StatusNoContent)
-}
-
-func (s *Server) serveSharedBoard(c *gin.Context) {
-	board, err := s.store.SharedBoard(c.Request.Context(), c.Param("token"))
-	if errors.Is(err, store.ErrNotFound) {
-		c.String(http.StatusNotFound, "not found")
-		return
-	} else if err != nil {
-		c.String(http.StatusInternalServerError, "failed")
-		return
-	}
-	c.JSON(http.StatusOK, board)
-}
-
 // --- Tags ---
 
 func (s *Server) tagCounts(c *gin.Context) {
@@ -369,133 +277,11 @@ func (s *Server) agendaMarkdown(c *gin.Context) {
 
 // --- Link enrichment: YouTube oEmbed or generic unfurl, stored on the entry ---
 
-var reYouTube = regexp.MustCompile(`(?:youtube\.com/(?:watch\?[^ ]*v=|shorts/|embed/)|youtu\.be/)([A-Za-z0-9_-]{6,20})`)
-
-type oembedResp struct {
-	Title      string `json:"title"`
-	AuthorName string `json:"author_name"`
-	Thumbnail  string `json:"thumbnail_url"`
-}
-
-// enrichLink fills link_desc/link_image/link_favicon/link_video_id on a link
-// entry. YouTube URLs go through oEmbed (no API key); everything else unfurls.
-func (s *Server) enrichLink(userID, entryID, raw string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	if m := reYouTube.FindStringSubmatch(raw); m != nil {
-		vid := m[1]
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet,
-			"https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v="+vid+"&format=json", nil)
-		if resp, err := unfurlClient.Do(req); err == nil && resp.StatusCode == 200 {
-			defer resp.Body.Close()
-			var oe oembedResp
-			if json.NewDecoder(io.LimitReader(resp.Body, 64*1024)).Decode(&oe) == nil {
-				s.store.SetLinkMeta(ctx, userID, entryID, oe.AuthorName, oe.Thumbnail, "", vid, oe.Title)
-				return
-			}
-		}
-		// oEmbed failed — still record the video id so the card can build the thumb.
-		s.store.SetLinkMeta(ctx, userID, entryID, "", "https://i.ytimg.com/vi/"+vid+"/hqdefault.jpg", "", vid, "")
-		return
-	}
-
-	p, err := unfurlURL(ctx, raw)
-	if err != nil {
-		// Record the attempt — link_meta_at tells the UI enrichment finished
-		// (with nothing found) instead of waiting forever.
-		s.store.SetLinkMeta(ctx, userID, entryID, "", "", "", "", "")
-		return
-	}
-	s.store.SetLinkMeta(ctx, userID, entryID, p.Description, p.Image, p.Favicon, "", p.Title)
-}
-
-// --- YouTube search via the user's own Invidious instance ---
-
-// The instance base URL comes from settings.invidious_url - user-configured
-// like a CalDAV server address, so private/LAN hosts are allowed (the SSRF
-// guard is for attacker-influenced URLs, not the operator's own services).
-var ytClient = &http.Client{Timeout: 10 * time.Second}
-
-type ytResult struct {
-	VideoID   string `json:"videoId"`
-	Title     string `json:"title"`
-	Author    string `json:"author"`
-	URL       string `json:"url"`
-	Thumbnail string `json:"thumbnail"`
-	Seconds   int    `json:"seconds"`
-	Views     int64  `json:"views"`
-}
-
-// invidiousVideo is the subset of /api/v1/search items we consume.
-type invidiousVideo struct {
-	Type      string `json:"type"`
-	VideoID   string `json:"videoId"`
-	Title     string `json:"title"`
-	Author    string `json:"author"`
-	LengthSec int    `json:"lengthSeconds"`
-	Views     int64  `json:"viewCount"`
-}
-
-func (s *Server) youtubeSearch(c *gin.Context) {
-	q := strings.TrimSpace(c.Query("q"))
-	if q == "" {
-		c.JSON(http.StatusOK, []ytResult{})
-		return
-	}
-	st, err := s.store.Settings(c.Request.Context(), currentUser(c).ID)
-	base := strings.TrimRight(strings.TrimSpace(st.InvidiousURL), "/")
-	if err != nil || base == "" {
-		c.String(http.StatusBadRequest, "no Invidious instance configured - set one in Settings")
-		return
-	}
-	endpoint := base + "/api/v1/search?q=" + url.QueryEscape(q) + "&type=video&page=1"
-	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, endpoint, nil)
-	if err != nil {
-		c.String(http.StatusBadRequest, "invalid Invidious URL")
-		return
-	}
-	resp, err := ytClient.Do(req)
-	if err != nil {
-		c.String(http.StatusBadGateway, "Invidious instance unreachable")
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		c.String(http.StatusBadGateway, "Invidious search failed")
-		return
-	}
-	var items []invidiousVideo
-	if json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&items) != nil {
-		c.String(http.StatusBadGateway, "unexpected Invidious response")
-		return
-	}
-	out := make([]ytResult, 0, len(items))
-	for _, v := range items {
-		if v.Type != "video" || v.VideoID == "" {
-			continue
-		}
-		out = append(out, ytResult{
-			VideoID:   v.VideoID,
-			Title:     v.Title,
-			Author:    v.Author,
-			URL:       "https://www.youtube.com/watch?v=" + v.VideoID,
-			Thumbnail: "https://i.ytimg.com/vi/" + v.VideoID + "/hqdefault.jpg",
-			Seconds:   v.LengthSec,
-			Views:     v.Views,
-		})
-		if len(out) == 24 {
-			break
-		}
-	}
-	c.JSON(http.StatusOK, out)
-}
-
-// globalSearch — one endpoint across entries, files, boards, and people.
+// globalSearch — one endpoint across entries, files and boards.
 func (s *Server) globalSearch(c *gin.Context) {
 	q := strings.TrimSpace(c.Query("q"))
 	if q == "" {
-		c.JSON(http.StatusOK, gin.H{"entries": []any{}, "files": []any{}})
+		c.JSON(http.StatusOK, gin.H{"entries": []any{}, "files": []any{}, "boards": []any{}})
 		return
 	}
 	ctx := c.Request.Context()
@@ -507,6 +293,5 @@ func (s *Server) globalSearch(c *gin.Context) {
 	}
 	files, _ := s.store.SearchFiles(ctx, uid, q)
 	boards, _ := s.store.SearchBoards(ctx, uid, q)
-	people, _ := s.store.SearchPeople(ctx, uid, q)
-	c.JSON(http.StatusOK, gin.H{"entries": entries, "files": files, "boards": boards, "people": people})
+	c.JSON(http.StatusOK, gin.H{"entries": entries, "files": files, "boards": boards})
 }

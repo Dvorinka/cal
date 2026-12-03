@@ -12,7 +12,7 @@ updates:
         update-types: ["minor", "patch"]
 
   - package-ecosystem: gomod
-    directories: ["/apps/api", "/apps/desktop"]
+    directories: ["/apps/api"]
     schedule:
       interval: weekly
     open-pull-requests-limit: 5

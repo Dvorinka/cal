@@ -1,7 +1,7 @@
 import type { ActivityItem, Board, BoardColumn, EntryType, Recur, Revision } from "@cal/api-client";
 import { renderMarkdown } from "../lib/markdown";
 import { AnimatePresence, motion } from "framer-motion";
-import { CalendarClock, Check, History, Link2, ListOrdered, Paperclip, Pin, RefreshCw, StickyNote, Trash2 } from "lucide-react";
+import { CalendarClock, Check, History, ListOrdered, Paperclip, Pin, StickyNote, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { reportErr, usePlanner } from "../stores/planner";
 import { useUi } from "../stores/ui";
@@ -12,7 +12,6 @@ const TYPE_META: { value: EntryType; label: string; icon: typeof Check }[] = [
   { value: "task", label: "Task", icon: Check },
   { value: "event", label: "Event", icon: CalendarClock },
   { value: "note", label: "Note", icon: StickyNote },
-  { value: "link", label: "Link", icon: Link2 },
 ];
 
 const REMINDS: { value: number | ""; label: string }[] = [
@@ -72,7 +71,6 @@ export function EntryEditor() {
   const [boardId, setBoardId] = useState("");
   const [boardCols, setBoardCols] = useState<BoardColumn[]>([]);
   const [columnId, setColumnId] = useState("");
-  const [linkUrl, setLinkUrl] = useState("");
   const [color, setColor] = useState("slate");
   const [tags, setTags] = useState("");
   const [content, setContent] = useState("");
@@ -113,7 +111,6 @@ export function EntryEditor() {
       setRecur(p.recur ?? "none");
       setRemind("");
       setAccountId("");
-      setLinkUrl(p.linkUrl ?? "");
       setColor("slate");
       setTags(p.tags ?? "");
       setContent(p.content ?? "");
@@ -134,7 +131,6 @@ export function EntryEditor() {
       setAccountId(e.accountId ?? "");
       setBoardId(e.boardId ?? "");
       setColumnId(e.columnId ?? "");
-      setLinkUrl(e.linkUrl ?? "");
       setColor(e.color);
       setTags(e.tags.join(", "));
       setContent(e.content ?? "");
@@ -217,7 +213,6 @@ export function EntryEditor() {
       color,
       tags: tags.split(",").map((t) => t.trim()).filter(Boolean),
       content: content.trim(),
-      linkUrl: type === "link" ? linkUrl.trim() : "",
       recur: type === "task" ? recur : ("none" as Recur),
       remind: startTime && remind !== "" ? remind : null,
       boardId: type === "task" && boardId ? boardId : undefined,
@@ -261,7 +256,7 @@ export function EntryEditor() {
               className="editor-title"
               value={title}
               onChange={(event) => setTitle(event.target.value)}
-              placeholder={type === "note" ? "Untitled note" : type === "event" ? "Event title" : type === "link" ? "Link title" : "Task title"}
+              placeholder={type === "note" ? "Untitled note" : type === "event" ? "Event title" : "Task title"}
               aria-label="Title"
             />
             <div className="seg" role="group" aria-label="Entry type">
@@ -515,57 +510,6 @@ export function EntryEditor() {
                   </label>
                 )}
               </div>
-            )}
-            {type === "link" && (
-              <label className="field">
-                <span>URL</span>
-                <div style={{ display: "flex", gap: 6 }}>
-                  <input
-                    className="input"
-                    type="url"
-                    style={{ flex: 1 }}
-                    value={linkUrl}
-                    onChange={(e) => setLinkUrl(e.target.value)}
-                    placeholder="https://…"
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    disabled={!/^https?:\/\/.+/i.test(linkUrl.trim())}
-                    onClick={() =>
-                      void api
-                        .unfurl(linkUrl.trim())
-                        .then((u) => {
-                          if (title.trim() === "" && u.title) setTitle(u.title);
-                          if (content.trim() === "" && u.description) setContent(u.description);
-                          toast("Fetched page details");
-                        })
-                        .catch(() => toast("Could not fetch that page"))
-                    }
-                  >
-                    Fetch title
-                  </button>
-                  {editing && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      title="Re-fetch the saved preview (thumbnail, description)"
-                      onClick={() =>
-                        void api
-                          .refreshLink(editing.id)
-                          .then(() => {
-                            toast("Refreshing preview…");
-                            // Enrichment is async on the server — reload shortly after.
-                            window.setTimeout(() => void loadEntries({}), 2500);
-                          })
-                          .catch(() => toast("Refresh failed"))
-                      }
-                    >
-                      <RefreshCw size={13} /> Preview
-                    </button>
-                  )}
-                </div>
-              </label>
             )}
             {type === "note" && (
               <div className="editor-row">

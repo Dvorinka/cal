@@ -2,8 +2,6 @@ package store
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -33,10 +31,9 @@ type User struct {
 const entryCols = `id::text, title, content, type, link_url, date::text,
 	to_char(start_time, 'HH24:MI'), to_char(end_time, 'HH24:MI'),
 	completed, color, tags, recur, remind, pinned,
-	watched, link_image, link_desc, link_favicon, link_video_id,
 	board_id::text, column_id::text, position, created_at,
 	account_id::text, external_uid, external_href, external_etag, dirty,
-	workspace_id::text, blocked_by::text, link_meta_at`
+	workspace_id::text, blocked_by::text`
 
 type Entry struct {
 	ID           string    `json:"id"`
@@ -49,11 +46,6 @@ type Entry struct {
 	EndTime      *string   `json:"endTime,omitempty"`
 	Completed    bool      `json:"completed"`
 	Pinned       bool      `json:"pinned"`
-	Watched      bool      `json:"watched"`
-	LinkImage    *string   `json:"linkImage,omitempty"`
-	LinkDesc     *string   `json:"linkDesc,omitempty"`
-	LinkFavicon  *string   `json:"linkFavicon,omitempty"`
-	LinkVideoID  *string   `json:"linkVideoId,omitempty"`
 	Color        string    `json:"color"`
 	BoardID      *string   `json:"boardId,omitempty"`
 	ColumnID     *string   `json:"columnId,omitempty"`
@@ -70,14 +62,12 @@ type Entry struct {
 	Dirty        bool      `json:"-"`
 	WorkspaceID  *string   `json:"workspaceId,omitempty"`
 	BlockedBy    *string   `json:"blockedBy,omitempty"`
-	// LinkMetaAt — set once enrichment (unfurl/oEmbed) has run; NULL = pending.
-	LinkMetaAt *time.Time `json:"linkMetaAt,omitempty"`
 }
 
 func (e *Entry) scan(row interface{ Scan(...any) error }) error {
 	return row.Scan(&e.ID, &e.Title, &e.Content, &e.Type, &e.LinkURL, &e.Date,
-		&e.StartTime, &e.EndTime, &e.Completed, &e.Color, &e.Tags, &e.Recur, &e.Remind, &e.Pinned, &e.Watched, &e.LinkImage, &e.LinkDesc, &e.LinkFavicon, &e.LinkVideoID, &e.BoardID, &e.ColumnID, &e.Position, &e.CreatedAt,
-		&e.AccountID, &e.ExternalUID, &e.ExternalHref, &e.ExternalETag, &e.Dirty, &e.WorkspaceID, &e.BlockedBy, &e.LinkMetaAt)
+		&e.StartTime, &e.EndTime, &e.Completed, &e.Color, &e.Tags, &e.Recur, &e.Remind, &e.Pinned, &e.BoardID, &e.ColumnID, &e.Position, &e.CreatedAt,
+		&e.AccountID, &e.ExternalUID, &e.ExternalHref, &e.ExternalETag, &e.Dirty, &e.WorkspaceID, &e.BlockedBy)
 }
 
 type Settings struct {
@@ -87,36 +77,15 @@ type Settings struct {
 	WeekStart    string   `json:"weekStart"`
 	Accent       string   `json:"accent"`
 	Timezone     string   `json:"timezone"`
-	City         string   `json:"city"`
-	QuotaMB      int      `json:"quotaMb"`
 	DigestTime   string   `json:"digestTime"` // "HH:MM" or ""
 	DefaultRate  *float64 `json:"defaultRate,omitempty"`
-	GithubToken  string   `json:"githubToken"` // PAT; never logged
 	WidgetToken  string   `json:"widgetToken"`
-	ApiToken     string   `json:"apiToken"`
 	// Modules gates feature areas; absent key = enabled.
 	Modules         map[string]bool `json:"modules,omitempty"`
 	ActiveWorkspace *string         `json:"activeWorkspace,omitempty"`
 	// DefaultView is the calendar view fresh devices open on; a device's own
 	// last-used view (localStorage) still wins once set.
 	DefaultView string `json:"defaultView"`
-	// NamedayCountry is the default two-letter country for nameday lookups
-	// in the person editor ("" = none).
-	NamedayCountry string `json:"namedayCountry"`
-	// InvidiousURL is the base URL of the user's Invidious instance for
-	// YouTube search ("" = feature off). Not a secret — a server address.
-	InvidiousURL string `json:"invidiousUrl"`
-	// PeopleShareToken exposes the public birthday/date list when set.
-	PeopleShareToken string `json:"peopleShareToken"`
-}
-
-type Feed struct {
-	ID        string     `json:"id"`
-	Name      string     `json:"name"`
-	URL       string     `json:"url"`
-	Color     string     `json:"color"`
-	Kind      string     `json:"kind"` // "calendar" (default) | "links" — items become link entries
-	FetchedAt *time.Time `json:"fetchedAt,omitempty"`
 }
 
 type EntryInput struct {
@@ -149,7 +118,6 @@ type EntryPatch struct {
 	EndTime    *string  `json:"endTime"`
 	Completed  *bool    `json:"completed"`
 	Pinned     *bool    `json:"pinned"`
-	Watched    *bool    `json:"watched"`
 	BoardID    *string  `json:"boardId"`
 	ColumnID   *string  `json:"columnId"`
 	ClearBoard bool     `json:"-"`
@@ -292,32 +260,6 @@ func (s *Store) DeleteSession(ctx context.Context, sessionID string) error {
 	return err
 }
 
-// CreatePasswordReset stores a hashed one-time token for the user.
-// The plaintext token only ever travels in the email link.
-func (s *Store) CreatePasswordReset(ctx context.Context, userID, tokenHash string, expiresAt time.Time) error {
-	_, _ = s.db.Exec(ctx, `DELETE FROM password_resets WHERE expires_at < now()`)
-	_, err := s.db.Exec(ctx, `
-		INSERT INTO password_resets (user_id, token_hash, expires_at)
-		VALUES ($1, $2, $3)
-		ON CONFLICT (user_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at
-	`, userID, tokenHash, expiresAt)
-	return err
-}
-
-// ConsumePasswordReset deletes-and-returns a live reset token so each link
-// is single-use. Returns the owning user ID or ErrNotFound.
-func (s *Store) ConsumePasswordReset(ctx context.Context, tokenHash string) (string, error) {
-	var userID string
-	err := s.db.QueryRow(ctx, `
-		DELETE FROM password_resets WHERE token_hash = $1 AND expires_at > now()
-		RETURNING user_id::text
-	`, tokenHash).Scan(&userID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", ErrNotFound
-	}
-	return userID, err
-}
-
 func (s *Store) ListEntries(ctx context.Context, userID, from, to, q string) ([]Entry, error) {
 	query := `
 		SELECT ` + entryCols + `
@@ -414,9 +356,6 @@ func (s *Store) UpdateEntry(ctx context.Context, userID, id string, patch EntryP
 	if patch.Pinned != nil {
 		current.Pinned = *patch.Pinned
 	}
-	if patch.Watched != nil {
-		current.Watched = *patch.Watched
-	}
 	if patch.ClearBoard {
 		current.BoardID = nil
 		current.ColumnID = nil
@@ -484,15 +423,15 @@ func (s *Store) UpdateEntry(ctx context.Context, userID, id string, patch EntryP
 		SET title = $1, content = $2, type = $3, link_url = $4, date = $5,
 		    start_time = nullif($6, '')::time, end_time = nullif($7, '')::time,
 		    completed = $8, color = $9, tags = $10, recur = $11, remind = $12,
-		    pinned = $16, board_id = $17::uuid, column_id = $18::uuid, watched = $19,
-		    workspace_id = $20::uuid, blocked_by = $21::uuid,
+		    pinned = $16, board_id = $17::uuid, column_id = $18::uuid,
+		    workspace_id = $19::uuid, blocked_by = $20::uuid,
 		    dirty = CASE WHEN account_id IS NOT NULL THEN true ELSE dirty END,
 		    reminded_at = CASE WHEN $15 THEN NULL ELSE reminded_at END
 		WHERE id = $13 AND user_id = $14
 		RETURNING `+entryCols+`
 	`, current.Title, current.Content, current.Type, current.LinkURL, current.Date,
 		strOrEmpty(current.StartTime), strOrEmpty(current.EndTime),
-		current.Completed, current.Color, current.Tags, current.Recur, current.Remind, id, userID, resetRemind, current.Pinned, current.BoardID, current.ColumnID, current.Watched, current.WorkspaceID, current.BlockedBy))
+		current.Completed, current.Color, current.Tags, current.Recur, current.Remind, id, userID, resetRemind, current.Pinned, current.BoardID, current.ColumnID, current.WorkspaceID, current.BlockedBy))
 	if err != nil {
 		return Entry{}, err
 	}
@@ -604,39 +543,6 @@ func (s *Store) AllUserIDs(ctx context.Context) ([]string, error) {
 	return ids, rows.Err()
 }
 
-// RestoreEntries re-inserts exported entries under the user, skipping IDs that
-// already exist. Sync metadata is stripped — a restored entry is local.
-func (s *Store) RestoreEntries(ctx context.Context, userID string, entries []Entry) (int, error) {
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback(ctx)
-	imported := 0
-	for _, e := range entries {
-		if e.Title == "" || e.Type == "" || e.Date == "" {
-			continue
-		}
-		tag, err := tx.Exec(ctx, `
-			INSERT INTO entries (id, user_id, title, content, type, link_url, date, start_time, end_time, completed, color, tags, recur, remind)
-			VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, nullif($8, '')::time, nullif($9, '')::time, $10, $11, coalesce($12::text[], '{}'::text[]), coalesce(nullif($13, ''), 'none'), $14)
-			ON CONFLICT (id) DO NOTHING
-		`, e.ID, userID, e.Title, e.Content, e.Type, e.LinkURL, e.Date, strOr(e.StartTime), strOr(e.EndTime), e.Completed, e.Color, e.Tags, e.Recur, e.Remind)
-		if err != nil {
-			return imported, err
-		}
-		imported += int(tag.RowsAffected())
-	}
-	return imported, tx.Commit(ctx)
-}
-
-func strOr(p *string) string {
-	if p == nil {
-		return ""
-	}
-	return *p
-}
-
 // Revision is a point-in-time snapshot of an entry.
 type Revision struct {
 	ID        string    `json:"id"`
@@ -716,45 +622,6 @@ func (s *Store) RestoreRevision(ctx context.Context, userID, entryID, revID stri
 	return tx.Commit(ctx)
 }
 
-// Webhook is a user-registered outbound endpoint.
-type Webhook struct {
-	ID        string    `json:"id"`
-	URL       string    `json:"url"`
-	Secret    string    `json:"secret"`
-	CreatedAt time.Time `json:"createdAt"`
-}
-
-func (s *Store) Webhooks(ctx context.Context, userID string) ([]Webhook, error) {
-	rows, err := s.db.Query(ctx, `SELECT id::text, url, secret, created_at FROM webhooks WHERE user_id = $1 ORDER BY created_at`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Webhook{}
-	for rows.Next() {
-		var w Webhook
-		if err := rows.Scan(&w.ID, &w.URL, &w.Secret, &w.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, w)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) CreateWebhook(ctx context.Context, userID, url, secret string) (Webhook, error) {
-	var w Webhook
-	err := s.db.QueryRow(ctx, `
-		INSERT INTO webhooks (user_id, url, secret) VALUES ($1, $2, $3)
-		RETURNING id::text, url, secret, created_at
-	`, userID, url, secret).Scan(&w.ID, &w.URL, &w.Secret, &w.CreatedAt)
-	return w, err
-}
-
-func (s *Store) DeleteWebhook(ctx context.Context, userID, id string) error {
-	_, err := s.db.Exec(ctx, `DELETE FROM webhooks WHERE id = $1 AND user_id = $2`, id, userID)
-	return err
-}
-
 // Entry returns one entry owned by the user.
 func (s *Store) Entry(ctx context.Context, userID, id string) (Entry, error) {
 	var e Entry
@@ -780,22 +647,25 @@ func (s *Store) entryTx(ctx context.Context, tx pgx.Tx, userID, id string) (Entr
 	return e, err
 }
 
+const settingsCols = `country, show_holidays, theme, week_start, accent, timezone,
+	coalesce(to_char(digest_time,'HH24:MI'), ''), widget_token, default_rate, modules, active_workspace::text, default_view`
+
+func (st *Settings) scan(row interface{ Scan(...any) error }) error {
+	return row.Scan(&st.Country, &st.ShowHolidays, &st.Theme, &st.WeekStart, &st.Accent, &st.Timezone,
+		&st.DigestTime, &st.WidgetToken, &st.DefaultRate, &st.Modules, &st.ActiveWorkspace, &st.DefaultView)
+}
+
 func (s *Store) Settings(ctx context.Context, userID string) (Settings, error) {
 	var settings Settings
-	err := s.db.QueryRow(ctx, `
-		SELECT country, show_holidays, theme, week_start, accent, timezone, coalesce(city, ''), quota_mb,
-		       coalesce(to_char(digest_time,'HH24:MI'), ''), widget_token, api_token, default_rate, coalesce(github_token,''),
-		       modules, active_workspace::text, default_view, nameday_country, invidious_url,
-		       coalesce(people_share_token, '') FROM settings WHERE user_id = $1
-	`, userID).Scan(&settings.Country, &settings.ShowHolidays, &settings.Theme, &settings.WeekStart, &settings.Accent, &settings.Timezone, &settings.City, &settings.QuotaMB, &settings.DigestTime, &settings.WidgetToken, &settings.ApiToken, &settings.DefaultRate, &settings.GithubToken, &settings.Modules, &settings.ActiveWorkspace, &settings.DefaultView, &settings.NamedayCountry, &settings.InvidiousURL, &settings.PeopleShareToken)
+	err := settings.scan(s.db.QueryRow(ctx, `SELECT `+settingsCols+` FROM settings WHERE user_id = $1`, userID))
 	return settings, err
 }
 
 func (s *Store) UpdateSettings(ctx context.Context, userID string, settings Settings) (Settings, error) {
 	var out Settings
-	err := s.db.QueryRow(ctx, `
-		INSERT INTO settings (user_id, country, show_holidays, theme, week_start, accent, timezone, city, digest_time, default_rate, github_token, modules, active_workspace, default_view, nameday_country, invidious_url)
-		VALUES ($1, $2, $3, $4, $5, $6, coalesce(nullif($7, ''), 'UTC'), nullif($8, ''), nullif($9, '')::time, $10, nullif($11, ''), coalesce($12::jsonb, '{}'::jsonb), $13::uuid, coalesce(nullif($14, ''), 'month'), $15, $16)
+	err := out.scan(s.db.QueryRow(ctx, `
+		INSERT INTO settings (user_id, country, show_holidays, theme, week_start, accent, timezone, digest_time, default_rate, modules, active_workspace, default_view)
+		VALUES ($1, $2, $3, $4, $5, $6, coalesce(nullif($7, ''), 'UTC'), nullif($8, '')::time, $9, coalesce($10::jsonb, '{}'::jsonb), $11::uuid, coalesce(nullif($12, ''), 'month'))
 		ON CONFLICT (user_id) DO UPDATE
 		SET country = EXCLUDED.country,
 		    show_holidays = EXCLUDED.show_holidays,
@@ -803,20 +673,13 @@ func (s *Store) UpdateSettings(ctx context.Context, userID string, settings Sett
 		    week_start = EXCLUDED.week_start,
 		    accent = EXCLUDED.accent,
 		    timezone = EXCLUDED.timezone,
-		    city = EXCLUDED.city,
 		    digest_time = EXCLUDED.digest_time,
 		    default_rate = EXCLUDED.default_rate,
-		    github_token = EXCLUDED.github_token,
 		    modules = EXCLUDED.modules,
 		    active_workspace = EXCLUDED.active_workspace,
-		    default_view = coalesce(EXCLUDED.default_view, 'month'),
-		    nameday_country = EXCLUDED.nameday_country,
-		    invidious_url = EXCLUDED.invidious_url
-		RETURNING country, show_holidays, theme, week_start, accent, timezone, coalesce(city, ''), quota_mb,
-		          coalesce(to_char(digest_time,'HH24:MI'), ''), widget_token, api_token, default_rate, coalesce(github_token,''),
-		          modules, active_workspace::text, default_view, nameday_country, invidious_url
-	`, userID, settings.Country, settings.ShowHolidays, settings.Theme, settings.WeekStart, settings.Accent, settings.Timezone, settings.City, settings.DigestTime, settings.DefaultRate, settings.GithubToken, settings.Modules, settings.ActiveWorkspace, settings.DefaultView, settings.NamedayCountry, settings.InvidiousURL).
-		Scan(&out.Country, &out.ShowHolidays, &out.Theme, &out.WeekStart, &out.Accent, &out.Timezone, &out.City, &out.QuotaMB, &out.DigestTime, &out.WidgetToken, &out.ApiToken, &out.DefaultRate, &out.GithubToken, &out.Modules, &out.ActiveWorkspace, &out.DefaultView, &out.NamedayCountry, &out.InvidiousURL)
+		    default_view = EXCLUDED.default_view
+		RETURNING `+settingsCols,
+		userID, settings.Country, settings.ShowHolidays, settings.Theme, settings.WeekStart, settings.Accent, settings.Timezone, settings.DigestTime, settings.DefaultRate, settings.Modules, settings.ActiveWorkspace, settings.DefaultView))
 	return out, err
 }
 
@@ -837,30 +700,6 @@ func (s *Store) UserByWidgetToken(ctx context.Context, token string) (User, erro
 		SELECT users.id::text, users.email
 		FROM settings JOIN users ON users.id = settings.user_id
 		WHERE settings.widget_token = $1
-	`, token).Scan(&u.ID, &u.Email)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return User{}, ErrNotFound
-	}
-	return u, err
-}
-
-// RegenerateApiToken rotates the MCP/API access token.
-func (s *Store) RegenerateApiToken(ctx context.Context, userID string) (string, error) {
-	var token string
-	err := s.db.QueryRow(ctx, `
-		UPDATE settings SET api_token = replace(gen_random_uuid()::text, '-', '')
-		WHERE user_id = $1 RETURNING api_token
-	`, userID).Scan(&token)
-	return token, err
-}
-
-// UserByApiToken resolves the owner of an API token (used by the MCP endpoint).
-func (s *Store) UserByApiToken(ctx context.Context, token string) (User, error) {
-	var u User
-	err := s.db.QueryRow(ctx, `
-		SELECT users.id::text, users.email
-		FROM settings JOIN users ON users.id = settings.user_id
-		WHERE settings.api_token = $1
 	`, token).Scan(&u.ID, &u.Email)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrNotFound
@@ -922,7 +761,6 @@ func (s *Store) DueReminders(ctx context.Context) ([]Entry, error) {
 		SELECT e.id::text, e.title, e.content, e.type, e.link_url, e.date::text,
 		       to_char(e.start_time, 'HH24:MI'), to_char(e.end_time, 'HH24:MI'),
 		       e.completed, e.color, e.tags, e.recur, e.remind, e.pinned,
-		       e.watched, e.link_image, e.link_desc, e.link_favicon, e.link_video_id,
 		       e.board_id::text, e.column_id::text, e.position, e.created_at,
 		       e.account_id::text, e.external_uid, e.external_href, e.external_etag, e.dirty,
 		       e.workspace_id::text, e.blocked_by::text, e.user_id::text
@@ -938,7 +776,7 @@ func (s *Store) DueReminders(ctx context.Context) ([]Entry, error) {
 	for rows.Next() {
 		var e Entry
 		if err := rows.Scan(&e.ID, &e.Title, &e.Content, &e.Type, &e.LinkURL, &e.Date,
-			&e.StartTime, &e.EndTime, &e.Completed, &e.Color, &e.Tags, &e.Recur, &e.Remind, &e.Pinned, &e.Watched, &e.LinkImage, &e.LinkDesc, &e.LinkFavicon, &e.LinkVideoID, &e.BoardID, &e.ColumnID, &e.Position, &e.CreatedAt,
+			&e.StartTime, &e.EndTime, &e.Completed, &e.Color, &e.Tags, &e.Recur, &e.Remind, &e.Pinned, &e.BoardID, &e.ColumnID, &e.Position, &e.CreatedAt,
 			&e.AccountID, &e.ExternalUID, &e.ExternalHref, &e.ExternalETag, &e.Dirty, &e.WorkspaceID, &e.BlockedBy, &e.OwnerID); err != nil {
 			return nil, err
 		}
@@ -1058,124 +896,6 @@ func (s *Store) TouchCaldavSync(ctx context.Context, id string) error {
 	return err
 }
 
-// CarddavAccount is a connected addressbook (birthdays sync).
-type CarddavAccount struct {
-	ID          string     `json:"id"`
-	Name        string     `json:"name"`
-	URL         string     `json:"url"`
-	Username    string     `json:"username"`
-	PasswordEnc string     `json:"-"`
-	LastSynced  *time.Time `json:"lastSynced,omitempty"`
-}
-
-func (s *Store) CreateCarddavAccount(ctx context.Context, userID, name, url, username, passwordEnc string) error {
-	_, err := s.db.Exec(ctx, `
-		INSERT INTO carddav_accounts (id, user_id, name, url, username, password_enc)
-		VALUES ($1, $2, $3, $4, $5, $6)
-	`, uuid.NewString(), userID, name, url, username, passwordEnc)
-	return err
-}
-
-func (s *Store) CarddavAccounts(ctx context.Context, userID string) ([]CarddavAccount, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT id::text, name, url, username, last_synced FROM carddav_accounts WHERE user_id = $1 ORDER BY created_at
-	`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []CarddavAccount{}
-	for rows.Next() {
-		var a CarddavAccount
-		if err := rows.Scan(&a.ID, &a.Name, &a.URL, &a.Username, &a.LastSynced); err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) CarddavAccountWithSecret(ctx context.Context, id string) (CarddavAccount, string, error) {
-	var a CarddavAccount
-	var userID string
-	err := s.db.QueryRow(ctx, `
-		SELECT id::text, user_id::text, name, url, username, password_enc FROM carddav_accounts WHERE id = $1
-	`, id).Scan(&a.ID, &userID, &a.Name, &a.URL, &a.Username, &a.PasswordEnc)
-	return a, userID, err
-}
-
-func (s *Store) DeleteCarddavAccount(ctx context.Context, userID, id string) error {
-	_, err := s.db.Exec(ctx, `DELETE FROM carddav_accounts WHERE id = $1 AND user_id = $2`, id, userID)
-	return err
-}
-
-func (s *Store) TouchCarddavSync(ctx context.Context, id string) error {
-	_, err := s.db.Exec(ctx, `UPDATE carddav_accounts SET last_synced = now() WHERE id = $1`, id)
-	return err
-}
-
-// GoogleToken holds one user's OAuth state; the matching events live as a
-// feed's cached ICS so the existing feed pipeline renders them.
-type GoogleToken struct {
-	UserID        string
-	FeedID        string
-	RefreshEnc    string
-	AccessEnc     string
-	AccessExpires time.Time
-	CalendarID    string
-}
-
-func (s *Store) UpsertGoogleToken(ctx context.Context, userID, feedID, refreshEnc, accessEnc string, expires time.Time) error {
-	_, err := s.db.Exec(ctx, `
-		INSERT INTO google_tokens (user_id, feed_id, refresh_enc, access_enc, access_expires)
-		VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (user_id) DO UPDATE SET
-		  feed_id = $2, refresh_enc = $3, access_enc = $4, access_expires = $5
-	`, userID, feedID, refreshEnc, accessEnc, expires)
-	return err
-}
-
-func (s *Store) GoogleToken(ctx context.Context, userID string) (GoogleToken, error) {
-	var t GoogleToken
-	err := s.db.QueryRow(ctx, `
-		SELECT user_id::text, coalesce(feed_id::text, ''), refresh_enc, access_enc, access_expires, calendar_id
-		FROM google_tokens WHERE user_id = $1
-	`, userID).Scan(&t.UserID, &t.FeedID, &t.RefreshEnc, &t.AccessEnc, &t.AccessExpires, &t.CalendarID)
-	return t, err
-}
-
-func (s *Store) UpdateGoogleAccess(ctx context.Context, userID, accessEnc string, expires time.Time) error {
-	_, err := s.db.Exec(ctx, `UPDATE google_tokens SET access_enc = $2, access_expires = $3, last_synced = now() WHERE user_id = $1`,
-		userID, accessEnc, expires)
-	return err
-}
-
-func (s *Store) DeleteGoogleToken(ctx context.Context, userID string) error {
-	_, err := s.db.Exec(ctx, `DELETE FROM google_tokens WHERE user_id = $1`, userID)
-	return err
-}
-
-// AllGoogleTokens lists every connected account for the background sync loop.
-func (s *Store) AllGoogleTokens(ctx context.Context) ([]GoogleToken, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT user_id::text, coalesce(feed_id::text, ''), refresh_enc, access_enc, access_expires, calendar_id
-		FROM google_tokens
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []GoogleToken
-	for rows.Next() {
-		var t GoogleToken
-		if err := rows.Scan(&t.UserID, &t.FeedID, &t.RefreshEnc, &t.AccessEnc, &t.AccessExpires, &t.CalendarID); err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
-}
-
 // AccountEntries returns all entries belonging to a CalDAV account.
 func (s *Store) AccountEntries(ctx context.Context, userID, accountID string) ([]Entry, error) {
 	rows, err := s.db.Query(ctx, `
@@ -1279,109 +999,10 @@ func (s *Store) EntryExternalRef(ctx context.Context, userID, id string) (accoun
 
 // ---------- Feeds ----------
 
-func (s *Store) ListFeeds(ctx context.Context, userID string) ([]Feed, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT id::text, name, url, color, kind, fetched_at FROM feeds WHERE user_id = $1 ORDER BY created_at
-	`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	feeds := []Feed{}
-	for rows.Next() {
-		var f Feed
-		if err := rows.Scan(&f.ID, &f.Name, &f.URL, &f.Color, &f.Kind, &f.FetchedAt); err != nil {
-			return nil, err
-		}
-		feeds = append(feeds, f)
-	}
-	return feeds, rows.Err()
-}
-
-func (s *Store) CreateFeed(ctx context.Context, userID, name, url, color, kind, ics string) (Feed, error) {
-	var f Feed
-	err := s.db.QueryRow(ctx, `
-		INSERT INTO feeds (id, user_id, name, url, color, kind, ics_cache, fetched_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, now())
-		RETURNING id::text, name, url, color, kind, fetched_at
-	`, uuid.NewString(), userID, name, url, color, kind, ics).Scan(&f.ID, &f.Name, &f.URL, &f.Color, &f.Kind, &f.FetchedAt)
-	return f, err
-}
-
-func (s *Store) DeleteFeed(ctx context.Context, userID, id string) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM feeds WHERE id = $1 AND user_id = $2`, id, userID)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
-// FeedCache returns the stored ICS body for every feed the user owns.
-func (s *Store) FeedCaches(ctx context.Context, userID string) (map[Feed]string, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT id::text, name, url, color, kind, fetched_at, ics_cache FROM feeds WHERE user_id = $1
-	`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[Feed]string{}
-	for rows.Next() {
-		var f Feed
-		var cache *string
-		if err := rows.Scan(&f.ID, &f.Name, &f.URL, &f.Color, &f.Kind, &f.FetchedAt, &cache); err != nil {
-			return nil, err
-		}
-		if cache != nil {
-			out[f] = *cache
-		}
-	}
-	return out, rows.Err()
-}
-
-// AllFeeds returns every feed across users — used by the background sync loop.
-func (s *Store) AllFeeds(ctx context.Context) (map[string]Feed, error) {
-	rows, err := s.db.Query(ctx, `SELECT id::text, user_id::text, name, url, color, kind, fetched_at FROM feeds`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]Feed{}
-	var userID string
-	for rows.Next() {
-		var f Feed
-		if err := rows.Scan(&f.ID, &userID, &f.Name, &f.URL, &f.Color, &f.Kind, &f.FetchedAt); err != nil {
-			return nil, err
-		}
-		out[userID+"/"+f.ID] = f
-	}
-	return out, rows.Err()
-}
-
-// RefreshFeedCache stores the latest ICS body for a feed.
-func (s *Store) RefreshFeedCache(ctx context.Context, userID, feedID, ics string) error {
-	_, err := s.db.Exec(ctx, `
-		UPDATE feeds SET ics_cache = $3, fetched_at = now() WHERE id = $1 AND user_id = $2
-	`, feedID, userID, ics)
-	return err
-}
-
-// LinkEntryExists — dedupe for channel feeds: a link with this URL was already saved.
-func (s *Store) LinkEntryExists(ctx context.Context, userID, linkURL string) (bool, error) {
-	var ok bool
-	err := s.db.QueryRow(ctx, `
-		SELECT EXISTS(SELECT 1 FROM entries WHERE user_id = $1 AND link_url = $2 AND deleted_at IS NULL)
-	`, userID, linkURL).Scan(&ok)
-	return ok, err
-}
-
 // --- Files ---
 
 // fileCols is the canonical files column list (id last-but-two style kept stable).
-const fileCols = `id::text, name, orig_name, size, mime, share_token, created_at, tags, workspace_id::text, person_id::text, sha256`
+const fileCols = `id::text, name, orig_name, size, mime, created_at, tags, workspace_id::text, coalesce(sha256, '')`
 
 type File struct {
 	ID          string    `json:"id"`
@@ -1389,26 +1010,24 @@ type File struct {
 	OrigName    string    `json:"origName"` // client filename for display
 	Size        int64     `json:"size"`
 	Mime        string    `json:"mime"`
-	ShareToken  *string   `json:"shareToken,omitempty"`
 	CreatedAt   time.Time `json:"createdAt"`
 	Tags        []string  `json:"tags"`
 	WorkspaceID *string   `json:"workspaceId,omitempty"`
-	PersonID    *string   `json:"personId,omitempty"` // attached to a person profile
-	Sha256      string    `json:"sha256,omitempty"`   // content hash — set for dedup on upload/restore
+	Sha256      string    `json:"sha256,omitempty"` // content hash — set for dedup on upload/restore
 }
 
 func (f *File) scan(row interface{ Scan(...any) error }) error {
-	return row.Scan(&f.ID, &f.Name, &f.OrigName, &f.Size, &f.Mime, &f.ShareToken, &f.CreatedAt, &f.Tags, &f.WorkspaceID, &f.PersonID, &f.Sha256)
+	return row.Scan(&f.ID, &f.Name, &f.OrigName, &f.Size, &f.Mime, &f.CreatedAt, &f.Tags, &f.WorkspaceID, &f.Sha256)
 }
 
-func (s *Store) CreateFile(ctx context.Context, userID, name, origName, mime string, size int64, sha256 string, tags []string, workspaceID, personID *string) (File, error) {
+func (s *Store) CreateFile(ctx context.Context, userID, name, origName, mime string, size int64, sha256 string, tags []string, workspaceID *string) (File, error) {
 	var f File
 	err := s.db.QueryRow(ctx, `
-		INSERT INTO files (user_id, name, orig_name, size, mime, sha256, tags, workspace_id, person_id)
-		VALUES ($1, $2, $3, $4, $5, nullif($6, ''), coalesce($7::text[], '{}'::text[]), $8::uuid, $9::uuid)
+		INSERT INTO files (user_id, name, orig_name, size, mime, sha256, tags, workspace_id)
+		VALUES ($1, $2, $3, $4, $5, nullif($6, ''), coalesce($7::text[], '{}'::text[]), $8::uuid)
 		RETURNING `+fileCols+`
-	`, userID, name, origName, size, mime, sha256, tags, workspaceID, personID).
-		Scan(&f.ID, &f.Name, &f.OrigName, &f.Size, &f.Mime, &f.ShareToken, &f.CreatedAt, &f.Tags, &f.WorkspaceID, &f.PersonID, &f.Sha256)
+	`, userID, name, origName, size, mime, sha256, tags, workspaceID).
+		Scan(&f.ID, &f.Name, &f.OrigName, &f.Size, &f.Mime, &f.CreatedAt, &f.Tags, &f.WorkspaceID, &f.Sha256)
 	return f, err
 }
 
@@ -1418,39 +1037,11 @@ func (s *Store) FileByHash(ctx context.Context, userID, sha256 string) (File, er
 	err := s.db.QueryRow(ctx, `
 		SELECT `+fileCols+`
 		FROM files WHERE user_id = $1 AND sha256 = $2 ORDER BY created_at LIMIT 1`, userID, sha256).
-		Scan(&f.ID, &f.Name, &f.OrigName, &f.Size, &f.Mime, &f.ShareToken, &f.CreatedAt, &f.Tags, &f.WorkspaceID, &f.PersonID, &f.Sha256)
+		Scan(&f.ID, &f.Name, &f.OrigName, &f.Size, &f.Mime, &f.CreatedAt, &f.Tags, &f.WorkspaceID, &f.Sha256)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return f, ErrNotFound
 	}
 	return f, err
-}
-
-// AttachFileToPerson — fill person_id on a deduped upload when empty.
-func (s *Store) AttachFileToPerson(ctx context.Context, userID, id, personID string) error {
-	_, err := s.db.Exec(ctx, `
-		UPDATE files SET person_id = $3::uuid
-		WHERE id = $1 AND user_id = $2 AND person_id IS NULL`, id, userID, personID)
-	return err
-}
-
-// FilesForPerson — attachments shown on a person profile, newest first.
-func (s *Store) FilesForPerson(ctx context.Context, userID, personID string) ([]File, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT `+fileCols+`
-		FROM files WHERE user_id = $1 AND person_id = $2 ORDER BY created_at DESC`, userID, personID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []File{}
-	for rows.Next() {
-		var f File
-		if err := f.scan(rows); err != nil {
-			return nil, err
-		}
-		out = append(out, f)
-	}
-	return out, rows.Err()
 }
 
 func (s *Store) ListFiles(ctx context.Context, userID string) ([]File, error) {
@@ -1472,80 +1063,11 @@ func (s *Store) ListFiles(ctx context.Context, userID string) ([]File, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) FileByName(ctx context.Context, userID, name string) (File, error) {
-	var f File
-	err := f.scan(s.db.QueryRow(ctx, `
-		SELECT `+fileCols+`
-		FROM files WHERE user_id = $1 AND name = $2`, userID, name))
-	return f, err
-}
-
-// FileIDExists reports whether a file id is taken (any owner) — the restore
-// path uses it to skip binaries whose row insert would conflict anyway.
-func (s *Store) FileIDExists(ctx context.Context, id string) (bool, error) {
-	var ok bool
-	err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM files WHERE id = $1::uuid)`, id).Scan(&ok)
-	return ok, err
-}
-
-// FileByShareToken resolves a public share link — no ownership check.
-func (s *Store) FileByShareToken(ctx context.Context, token string) (string, File, error) {
-	var f File
-	var userID string
-	err := s.db.QueryRow(ctx, `
-		SELECT user_id::text, `+fileCols+`
-		FROM files WHERE share_token = $1`, token).
-		Scan(&userID, &f.ID, &f.Name, &f.OrigName, &f.Size, &f.Mime, &f.ShareToken, &f.CreatedAt, &f.Tags, &f.WorkspaceID, &f.PersonID, &f.Sha256)
-	return userID, f, err
-}
-
-func (s *Store) SetFileShare(ctx context.Context, userID, id string, token *string) error {
-	tag, err := s.db.Exec(ctx, `UPDATE files SET share_token = $3 WHERE id = $1 AND user_id = $2`, id, userID, token)
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return err
-}
-
 // DeleteFile removes the row; the caller unlinks the disk file.
 func (s *Store) DeleteFile(ctx context.Context, userID, id string) (string, error) {
 	var name string
 	err := s.db.QueryRow(ctx, `DELETE FROM files WHERE id = $1 AND user_id = $2 RETURNING name`, id, userID).Scan(&name)
 	return name, err
-}
-
-// RestoreFiles re-inserts file metadata rows additively — same contract as
-// RestoreEntries: existing ids and already-taken disk names are skipped.
-// person_id/workspace_id are kept only when the target exists locally;
-// share_token is kept only when still free (global unique index).
-func (s *Store) RestoreFiles(ctx context.Context, userID string, files []File) (int, error) {
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback(ctx)
-	imported := 0
-	for _, f := range files {
-		if f.ID == "" || f.Name == "" {
-			continue
-		}
-		tag, err := tx.Exec(ctx, `
-			INSERT INTO files (id, user_id, name, orig_name, size, mime, sha256, share_token, created_at, tags, workspace_id, person_id)
-			SELECT $1::uuid, $2, $3, $4, $5, $6, nullif($7, ''),
-				CASE WHEN EXISTS (SELECT 1 FROM files WHERE share_token = $8) THEN NULL ELSE $8 END,
-				coalesce($9, now()), coalesce($10::text[], '{}'::text[]),
-				CASE WHEN EXISTS (SELECT 1 FROM workspaces WHERE id = $11::uuid AND user_id = $2) THEN $11::uuid ELSE NULL END,
-				CASE WHEN EXISTS (SELECT 1 FROM people WHERE id = $12::uuid AND user_id = $2) THEN $12::uuid ELSE NULL END
-			WHERE NOT EXISTS (SELECT 1 FROM files WHERE user_id = $2 AND name = $3)
-			ON CONFLICT (id) DO NOTHING`,
-			f.ID, userID, f.Name, f.OrigName, f.Size, f.Mime, f.Sha256, f.ShareToken,
-			orNow(f.CreatedAt), f.Tags, f.WorkspaceID, f.PersonID)
-		if err != nil {
-			return imported, err
-		}
-		imported += int(tag.RowsAffected())
-	}
-	return imported, tx.Commit(ctx)
 }
 
 // Activity returns date → entry count over the last N days.
@@ -1578,7 +1100,6 @@ type Board struct {
 	Color       string    `json:"color"`
 	Description string    `json:"description"`
 	TargetDate  *string   `json:"targetDate,omitempty"`
-	ShareToken  *string   `json:"shareToken,omitempty"`
 	Total       int       `json:"total"`
 	Done        int       `json:"done"`
 	Minutes     int       `json:"minutes"` // time tracked against this board
@@ -1595,7 +1116,7 @@ type BoardColumn struct {
 
 func (s *Store) ListBoards(ctx context.Context, userID string) ([]Board, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT b.id::text, b.name, b.color, b.description, b.target_date::text, b.share_token, b.created_at,
+		SELECT b.id::text, b.name, b.color, b.description, b.target_date::text, b.created_at,
 		       count(e.id) FILTER (WHERE e.deleted_at IS NULL) AS total,
 		       count(e.id) FILTER (WHERE e.deleted_at IS NULL AND e.completed) AS done,
 		       coalesce((SELECT sum(EXTRACT(EPOCH FROM coalesce(t.end_at, now()) - t.start_at))/60
@@ -1609,7 +1130,7 @@ func (s *Store) ListBoards(ctx context.Context, userID string) ([]Board, error) 
 	out := []Board{}
 	for rows.Next() {
 		var b Board
-		if err := rows.Scan(&b.ID, &b.Name, &b.Color, &b.Description, &b.TargetDate, &b.ShareToken, &b.CreatedAt, &b.Total, &b.Done, &b.Minutes); err != nil {
+		if err := rows.Scan(&b.ID, &b.Name, &b.Color, &b.Description, &b.TargetDate, &b.CreatedAt, &b.Total, &b.Done, &b.Minutes); err != nil {
 			return nil, err
 		}
 		out = append(out, b)
@@ -1621,8 +1142,8 @@ func (s *Store) CreateBoard(ctx context.Context, userID, name, color string) (Bo
 	var b Board
 	err := s.db.QueryRow(ctx, `
 		INSERT INTO boards (user_id, name, color) VALUES ($1, $2, $3)
-		RETURNING id::text, name, color, description, target_date::text, share_token, created_at`, userID, name, color).
-		Scan(&b.ID, &b.Name, &b.Color, &b.Description, &b.TargetDate, &b.ShareToken, &b.CreatedAt)
+		RETURNING id::text, name, color, description, target_date::text, created_at`, userID, name, color).
+		Scan(&b.ID, &b.Name, &b.Color, &b.Description, &b.TargetDate, &b.CreatedAt)
 	return b, err
 }
 
@@ -1947,89 +1468,6 @@ func (s *Store) SetBoardMeta(ctx context.Context, userID, id string, desc *strin
 	return err
 }
 
-func (s *Store) SetBoardShare(ctx context.Context, userID, id string, on, edit bool) (string, error) {
-	var token string
-	if on {
-		token = newToken(20)
-	}
-	tag, err := s.db.Exec(ctx, `UPDATE boards SET share_token = $3, share_edit = $4 WHERE id = $1 AND user_id = $2`, id, userID, nilIfEmpty(token), edit && on)
-	if tag.RowsAffected() == 0 {
-		return "", ErrNotFound
-	}
-	return token, err
-}
-
-// SharedBoardOwner resolves a share token → owner + board for write-tier ops.
-func (s *Store) SharedBoardOwner(ctx context.Context, token string) (string, struct {
-	ID       string
-	Editable bool
-}, error) {
-	var out struct {
-		ID       string
-		Editable bool
-	}
-	var userID string
-	err := s.db.QueryRow(ctx,
-		`SELECT user_id::text, id::text, share_edit FROM boards WHERE share_token = $1`, token).
-		Scan(&userID, &out.ID, &out.Editable)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", out, ErrNotFound
-	}
-	return userID, out, err
-}
-
-// SharedBoard resolves a public board token → name + columns + cards.
-func (s *Store) SharedBoard(ctx context.Context, token string) (map[string]any, error) {
-	var boardID, name, desc string
-	var target *string
-	var edit bool
-	err := s.db.QueryRow(ctx, `
-		SELECT id::text, name, description, target_date::text, share_edit FROM boards WHERE share_token = $1`, token).
-		Scan(&boardID, &name, &desc, &target, &edit)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	colRows, err := s.db.Query(ctx, `SELECT id::text, name, position FROM board_columns WHERE board_id = $1 ORDER BY position`, boardID)
-	if err != nil {
-		return nil, err
-	}
-	cols := []map[string]any{}
-	for colRows.Next() {
-		var id, cname string
-		var pos int
-		if err := colRows.Scan(&id, &cname, &pos); err != nil {
-			colRows.Close()
-			return nil, err
-		}
-		cols = append(cols, map[string]any{"id": id, "name": cname, "position": pos})
-	}
-	colRows.Close()
-	cardRows, err := s.db.Query(ctx, `
-		SELECT id::text, column_id::text, title, completed, date::text, tags FROM entries
-		WHERE board_id = $1 AND deleted_at IS NULL ORDER BY position NULLS LAST`, boardID)
-	if err != nil {
-		return nil, err
-	}
-	cards := []map[string]any{}
-	for cardRows.Next() {
-		var id string
-		var colID *string
-		var title, date string
-		var done bool
-		var tags []string
-		if err := cardRows.Scan(&id, &colID, &title, &done, &date, &tags); err != nil {
-			cardRows.Close()
-			return nil, err
-		}
-		cards = append(cards, map[string]any{"id": id, "columnId": colID, "title": title, "completed": done, "date": date, "tags": tags})
-	}
-	cardRows.Close()
-	return map[string]any{"name": name, "description": desc, "targetDate": target, "edit": edit, "columns": cols, "cards": cards}, nil
-}
-
 // TagCounts — all tags with entry counts for the /tags page.
 func (s *Store) TagCounts(ctx context.Context, userID string) (map[string]int, error) {
 	rows, err := s.db.Query(ctx, `
@@ -2040,8 +1478,6 @@ func (s *Store) TagCounts(ctx context.Context, userID string) (map[string]int, e
 			SELECT unnest(f.tags) AS tag, count(*) FROM files f WHERE f.user_id = $1 GROUP BY tag
 			UNION ALL
 			SELECT unnest(t.tags) AS tag, count(*) FROM time_entries t WHERE t.user_id = $1 GROUP BY tag
-			UNION ALL
-			SELECT unnest(p.tags) AS tag, count(*) FROM people p WHERE p.user_id = $1 GROUP BY tag
 		) counts GROUP BY tag ORDER BY sum(n) DESC`, userID)
 	if err != nil {
 		return nil, err
@@ -2057,13 +1493,6 @@ func (s *Store) TagCounts(ctx context.Context, userID string) (map[string]int, e
 		out[tag] = n
 	}
 	return out, rows.Err()
-}
-
-// newToken returns n random hex chars — share tokens, etc.
-func newToken(n int) string {
-	b := make([]byte, n)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
 }
 
 func nilIfEmpty(s string) *string {
@@ -2151,17 +1580,6 @@ func (s *Store) MarkDigestSent(ctx context.Context, userID string) {
 	_, _ = s.db.Exec(ctx, `UPDATE settings SET digest_last = (now() AT TIME ZONE timezone)::date WHERE user_id = $1`, userID)
 }
 
-// SetLinkMeta stores the unfurl/enrich results on a link entry. A fetched
-// title replaces a placeholder title (empty, or the raw URL).
-func (s *Store) SetLinkMeta(ctx context.Context, userID, id string, desc, image, favicon, videoID, title string) {
-	_, _ = s.db.Exec(ctx, `
-		UPDATE entries SET link_desc = nullif($3,''), link_image = nullif($4,''),
-		  link_favicon = nullif($5,''), link_video_id = nullif($6,''),
-		  link_meta_at = now(),
-		  title = CASE WHEN $7 <> '' AND (title = '' OR title = link_url) THEN $7 ELSE title END
-		WHERE id = $1 AND user_id = $2`, id, userID, desc, image, favicon, videoID, title)
-}
-
 // GlobalSearch — one query across entries (title+content), file names,
 // link URLs. Returns capped rows for the palette.
 func (s *Store) GlobalSearch(ctx context.Context, userID, q string) ([]Entry, error) {
@@ -2206,49 +1624,10 @@ func (s *Store) SearchFiles(ctx context.Context, userID, q string) ([]File, erro
 	return out, rows.Err()
 }
 
-// GitHubLinkedCards — open task entries whose linkUrl is a github issue/PR.
-func (s *Store) GitHubLinkedCards(ctx context.Context, userID string) ([]Entry, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT `+entryCols+` FROM entries
-		WHERE user_id = $1 AND deleted_at IS NULL AND link_url LIKE '%github.com%/%/issues/%'
-		   OR user_id = $1 AND deleted_at IS NULL AND link_url LIKE '%github.com%/%/pull/%'`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Entry
-	for rows.Next() {
-		var e Entry
-		if err := e.scan(rows); err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
-}
-
-// GitHubUsers — everyone with a token set (the sync loop iterates them).
-func (s *Store) GitHubUsers(ctx context.Context) ([]struct{ UserID, Token string }, error) {
-	rows, err := s.db.Query(ctx, `SELECT user_id::text, github_token FROM settings WHERE github_token IS NOT NULL AND github_token <> ''`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []struct{ UserID, Token string }
-	for rows.Next() {
-		var r struct{ UserID, Token string }
-		if err := rows.Scan(&r.UserID, &r.Token); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
 // SearchBoards — board-name match for the global search.
 func (s *Store) SearchBoards(ctx context.Context, userID, q string) ([]Board, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT id::text, name, color, coalesce(description,''), target_date::text, share_token, created_at, 0, 0
+		SELECT id::text, name, color, coalesce(description,''), target_date::text, created_at, 0, 0
 		FROM boards WHERE user_id = $1 AND name ILIKE $2 ORDER BY created_at DESC LIMIT 10`,
 		userID, "%"+q+"%")
 	if err != nil {
@@ -2258,10 +1637,24 @@ func (s *Store) SearchBoards(ctx context.Context, userID, q string) ([]Board, er
 	out := []Board{}
 	for rows.Next() {
 		var b Board
-		if err := rows.Scan(&b.ID, &b.Name, &b.Color, &b.Description, &b.TargetDate, &b.ShareToken, &b.CreatedAt, &b.Total, &b.Done); err != nil {
+		if err := rows.Scan(&b.ID, &b.Name, &b.Color, &b.Description, &b.TargetDate, &b.CreatedAt, &b.Total, &b.Done); err != nil {
 			return nil, err
 		}
 		out = append(out, b)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) FileByName(ctx context.Context, userID, name string) (File, error) {
+	var f File
+	err := f.scan(s.db.QueryRow(ctx, `
+		SELECT `+fileCols+`
+		FROM files WHERE user_id = $1 AND name = $2`, userID, name))
+	return f, err
+}
+
+func (s *Store) FileIDExists(ctx context.Context, id string) (bool, error) {
+	var ok bool
+	err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM files WHERE id = $1::uuid)`, id).Scan(&ok)
+	return ok, err
 }

@@ -1,4 +1,4 @@
-import { CalendarDays, Link2, ListChecks, Menu, StickyNote, Sun } from "lucide-react";
+import { CalendarDays, ListChecks, Menu, StickyNote, Sun } from "lucide-react";
 import { NavLink } from "react-router-dom";
 import { moduleOn, type ModuleKey } from "../lib/modules";
 import { usePlanner } from "../stores/planner";
@@ -9,7 +9,6 @@ const TABS: { to: string; label: string; icon: typeof Sun; end?: boolean; module
   { to: "/", label: "Calendar", icon: CalendarDays, end: true },
   { to: "/tasks", label: "Tasks", icon: ListChecks, module: "tasks" },
   { to: "/notes", label: "Notes", icon: StickyNote, module: "notes" },
-  { to: "/links", label: "Links", icon: Link2, module: "links" },
 ];
 
 export function BottomNav() {

@@ -33,36 +33,20 @@ jobs:
       - run: go test ./...
         working-directory: apps/api
 
-  desktop:
-    runs-on: [self-hosted, linux, x64]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version: "1.26"
-      # Headless variant compiles without webkit headers; wails build is
-      # a release step, not CI.
-      - run: go vet -tags headless ./...
-        working-directory: apps/desktop
-      - run: go build -tags headless ./...
-        working-directory: apps/desktop
-
   docker:
     runs-on: [self-hosted, linux, x64]
     steps:
       - uses: actions/checkout@v7
       - name: Build all-in-one image
         run: docker build -t cal:ci .
-      - name: Smoke test — embedded Postgres, SPA, register roundtrip
+      - name: Smoke test — compose stack and register roundtrip
+        env:
+          POSTGRES_PASSWORD: ci-only
+          PORT: 18080
         run: |
-          # Older runs left a container named cal on the shared runner, so the
-          # next job died on the name before the health check. Unique name,
-          # same host port, and always remove it.
-          docker rm -f cal >/dev/null 2>&1 || true
-          name="cal-ci-${GITHUB_RUN_ID:-local}"
-          docker rm -f "$name" >/dev/null 2>&1 || true
-          docker run -d --name "$name" -p 18080:8080 cal:ci
-          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          project="cal-ci-${GITHUB_RUN_ID:-local}"
+          trap 'docker compose -p "$project" down -v >/dev/null 2>&1 || true' EXIT
+          docker compose -p "$project" up -d --build
           for i in $(seq 1 120); do
             curl -fsS http://localhost:18080/api/health && break || sleep 1
           done
