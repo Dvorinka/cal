@@ -15,5 +15,10 @@
   },
   "devDependencies": {
     "typescript": "^7.0.2"
+  },
+  "overrides": {
+    "tar": "8.0.2",
+    "cross-spawn": "7.1.1",
+    "brace-expansion": "2.1.6"
   }
 }
