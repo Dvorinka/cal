@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, Link2, Pencil, RotateCcw, Timer, Trash2 } from "lucide-react";
+import { Check, Link2, Pencil, RotateCcw, SkipForward, Timer, Trash2 } from "lucide-react";
 import { useEffect, useRef } from "react";
+import { moduleOn } from "../lib/modules";
 import { usePlanner } from "../stores/planner";
 import { useUi } from "../stores/ui";
 
@@ -9,6 +10,7 @@ export function ContextMenu() {
   const setMenu = useUi((state) => state.setContextMenu);
   const openEdit = useUi((state) => state.openEdit);
   const updateEntry = usePlanner((state) => state.updateEntry);
+  const skipEntry = usePlanner((state) => state.skipEntry);
   const deleteEntry = usePlanner((state) => state.deleteEntry);
   const api = usePlanner((state) => state.api);
   const toast = usePlanner((state) => state.toast);
@@ -42,6 +44,9 @@ export function ContextMenu() {
 
   const entry = menu?.entry;
   const isLink = entry?.type === "link" && Boolean(entry.linkUrl);
+  const skippableSeries = Boolean(
+    entry && entry.type === "task" && entry.recur !== "none" && entry.seriesRole !== "member" && entry.seriesRole !== "detached",
+  );
 
   return (
     <AnimatePresence>
@@ -79,17 +84,28 @@ export function ContextMenu() {
               {entry.completed ? "Reopen" : "Mark complete"}
             </button>
           )}
-          {entry.type === "task" && (
+          {skippableSeries && (
+            <button
+              type="button"
+              onClick={() => {
+                void skipEntry(entry.id);
+                setMenu(undefined);
+              }}
+            >
+              <SkipForward size={14} /> Skip occurrence
+            </button>
+          )}
+          {entry.type === "task" && moduleOn(settings, "time") && (
             <button type="button" onClick={() => startTimer({ entryId: entry.id })}>
               <Timer size={14} /> Start timer
             </button>
           )}
-          {entry.type === "task" && (
+          {entry.type === "task" && moduleOn(settings, "time") && (
             <button type="button" onClick={() => startTimer({ entryId: entry.id, planned: 25 })}>
               <Timer size={14} /> Pomodoro (25m)
             </button>
           )}
-          {entry.type === "task" && settings.defaultRate != null && (
+          {entry.type === "task" && moduleOn(settings, "time") && settings.defaultRate != null && (
             <button type="button" onClick={() => startTimer({ entryId: entry.id, billable: true })}>
               <Timer size={14} /> Billable timer (${settings.defaultRate}/h)
             </button>

@@ -4,7 +4,7 @@ import { ArrowRight, CalendarDays, Check, FolderOpen, Link2, Moon, Plus, Search,
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { formatDayShort } from "../lib/date";
-import { moduleOn, type ModuleKey } from "../lib/modules";
+import { moduleForEntryType, moduleOn, type ModuleKey } from "../lib/modules";
 import { usePlanner } from "../stores/planner";
 import { useUi } from "../stores/ui";
 
@@ -361,15 +361,26 @@ export function CommandPalette() {
   }, [actions, query, settings]);
 
   const peopleOn = moduleOn(settings, "people");
+  const filesOn = moduleOn(settings, "files");
+  const boardsOn = moduleOn(settings, "boards");
+  const visibleResults = useMemo(
+    () => results.filter((entry) => {
+      const module = moduleForEntryType(entry.type);
+      return !module || moduleOn(settings, module);
+    }),
+    [results, settings],
+  );
+  const visibleFileResults = useMemo(() => (filesOn ? fileResults : []), [filesOn, fileResults]);
+  const visibleBoardResults = useMemo(() => (boardsOn ? boardResults : []), [boardsOn, boardResults]);
   const items = useMemo(
     () => [
       ...filteredActions.map((action) => ({ kind: "action" as const, action })),
-      ...results.map((entry) => ({ kind: "entry" as const, entry })),
+      ...visibleResults.map((entry) => ({ kind: "entry" as const, entry })),
       ...(peopleOn ? peopleResults.map((person) => ({ kind: "person" as const, person })) : []),
-      ...fileResults.map((file) => ({ kind: "file" as const, file })),
-      ...boardResults.map((board) => ({ kind: "board" as const, board })),
+      ...visibleFileResults.map((file) => ({ kind: "file" as const, file })),
+      ...visibleBoardResults.map((board) => ({ kind: "board" as const, board })),
     ],
-    [filteredActions, results, fileResults, boardResults, peopleResults, peopleOn],
+    [filteredActions, visibleResults, visibleFileResults, visibleBoardResults, peopleResults, peopleOn],
   );
 
   useEffect(() => setCursor(0), [items.length]);
@@ -461,9 +472,9 @@ export function CommandPalette() {
                   </button>
                 );
               })}
-              {results.length > 0 && <div className="palette-group">Entries</div>}
-              {results.map((entry) => {
-                const index = filteredActions.length + results.indexOf(entry);
+              {visibleResults.length > 0 && <div className="palette-group">Entries</div>}
+              {visibleResults.map((entry) => {
+                const index = filteredActions.length + visibleResults.indexOf(entry);
                 const Icon = entry.type === "note" ? StickyNote : entry.type === "link" ? Link2 : Check;
                 return (
                   <button
@@ -484,7 +495,7 @@ export function CommandPalette() {
               {peopleOn && peopleResults.length > 0 && <div className="palette-group">People</div>}
               {peopleOn &&
                 peopleResults.map((person) => {
-                  const index = filteredActions.length + results.length + peopleResults.indexOf(person);
+                  const index = filteredActions.length + visibleResults.length + peopleResults.indexOf(person);
                   return (
                     <button
                       key={person.id}
@@ -499,9 +510,9 @@ export function CommandPalette() {
                     </button>
                   );
                 })}
-              {fileResults.length > 0 && <div className="palette-group">Files</div>}
-              {fileResults.map((file) => {
-                const index = filteredActions.length + results.length + (peopleOn ? peopleResults.length : 0) + fileResults.indexOf(file);
+              {visibleFileResults.length > 0 && <div className="palette-group">Files</div>}
+              {visibleFileResults.map((file) => {
+                const index = filteredActions.length + visibleResults.length + (peopleOn ? peopleResults.length : 0) + visibleFileResults.indexOf(file);
                 return (
                   <button
                     key={file.id}
@@ -515,10 +526,10 @@ export function CommandPalette() {
                   </button>
                 );
               })}
-              {boardResults.length > 0 && <div className="palette-group">Boards</div>}
-              {boardResults.map((board) => {
+              {visibleBoardResults.length > 0 && <div className="palette-group">Boards</div>}
+              {visibleBoardResults.map((board) => {
                 const index =
-                  filteredActions.length + results.length + (peopleOn ? peopleResults.length : 0) + fileResults.length + boardResults.indexOf(board);
+                  filteredActions.length + visibleResults.length + (peopleOn ? peopleResults.length : 0) + visibleFileResults.length + visibleBoardResults.indexOf(board);
                 return (
                   <button
                     key={board.id}
@@ -534,9 +545,9 @@ export function CommandPalette() {
               })}
               {query.trim() &&
                 filteredActions.length === 0 &&
-                results.length === 0 &&
-                fileResults.length === 0 &&
-                boardResults.length === 0 &&
+                visibleResults.length === 0 &&
+                visibleFileResults.length === 0 &&
+                visibleBoardResults.length === 0 &&
                 (!peopleOn || peopleResults.length === 0) && (
                   <div className="palette-empty">No matches for “{query.trim()}”</div>
                 )}

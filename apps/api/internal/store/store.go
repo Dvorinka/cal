@@ -30,13 +30,14 @@ type User struct {
 
 // entryCols is the canonical SELECT/RETURNING column list for entries.
 // Times are rendered as HH:MM strings to keep the API surface simple.
-const entryCols = `id::text, title, content, type, link_url, date::text,
+const entryCols = `id::text, title, content, type, link_url, date::text, end_date::text,
 	to_char(start_time, 'HH24:MI'), to_char(end_time, 'HH24:MI'),
 	completed, color, tags, recur, remind, pinned,
 	watched, link_image, link_desc, link_favicon, link_video_id,
 	board_id::text, column_id::text, position, created_at,
 	account_id::text, external_uid, external_href, external_etag, dirty,
-	workspace_id::text, blocked_by::text, link_meta_at`
+	workspace_id::text, blocked_by::text, link_meta_at,
+	series_id::text, series_role`
 
 type Entry struct {
 	ID           string    `json:"id"`
@@ -45,6 +46,7 @@ type Entry struct {
 	Type         string    `json:"type"`
 	LinkURL      string    `json:"linkUrl,omitempty"`
 	Date         string    `json:"date"`
+	EndDate      *string   `json:"endDate,omitempty"`
 	StartTime    *string   `json:"startTime,omitempty"`
 	EndTime      *string   `json:"endTime,omitempty"`
 	Completed    bool      `json:"completed"`
@@ -72,12 +74,17 @@ type Entry struct {
 	BlockedBy    *string   `json:"blockedBy,omitempty"`
 	// LinkMetaAt — set once enrichment (unfurl/oEmbed) has run; NULL = pending.
 	LinkMetaAt *time.Time `json:"linkMetaAt,omitempty"`
+	// SeriesID links materialized occurrences of one recurring task series.
+	SeriesID *string `json:"seriesId,omitempty"`
+	// SeriesRole: head drives the next occurrence; member is series history;
+	// detached is an edited/skipped one-off that no longer drives recurrence.
+	SeriesRole string `json:"seriesRole"`
 }
 
 func (e *Entry) scan(row interface{ Scan(...any) error }) error {
-	return row.Scan(&e.ID, &e.Title, &e.Content, &e.Type, &e.LinkURL, &e.Date,
+	return row.Scan(&e.ID, &e.Title, &e.Content, &e.Type, &e.LinkURL, &e.Date, &e.EndDate,
 		&e.StartTime, &e.EndTime, &e.Completed, &e.Color, &e.Tags, &e.Recur, &e.Remind, &e.Pinned, &e.Watched, &e.LinkImage, &e.LinkDesc, &e.LinkFavicon, &e.LinkVideoID, &e.BoardID, &e.ColumnID, &e.Position, &e.CreatedAt,
-		&e.AccountID, &e.ExternalUID, &e.ExternalHref, &e.ExternalETag, &e.Dirty, &e.WorkspaceID, &e.BlockedBy, &e.LinkMetaAt)
+		&e.AccountID, &e.ExternalUID, &e.ExternalHref, &e.ExternalETag, &e.Dirty, &e.WorkspaceID, &e.BlockedBy, &e.LinkMetaAt, &e.SeriesID, &e.SeriesRole)
 }
 
 type Settings struct {
@@ -94,7 +101,7 @@ type Settings struct {
 	GithubToken  string   `json:"githubToken"` // PAT; never logged
 	WidgetToken  string   `json:"widgetToken"`
 	ApiToken     string   `json:"apiToken"`
-	// Modules gates feature areas; absent key = enabled.
+	// Modules gates feature areas. Explicit values win; absent keys use client product-scope defaults.
 	Modules         map[string]bool `json:"modules,omitempty"`
 	ActiveWorkspace *string         `json:"activeWorkspace,omitempty"`
 	// DefaultView is the calendar view fresh devices open on; a device's own
@@ -108,6 +115,8 @@ type Settings struct {
 	InvidiousURL string `json:"invidiousUrl"`
 	// PeopleShareToken exposes the public birthday/date list when set.
 	PeopleShareToken string `json:"peopleShareToken"`
+	// CalendarDensity controls event density in month/week/day views.
+	CalendarDensity string `json:"calendarDensity"`
 }
 
 type Feed struct {
@@ -125,6 +134,7 @@ type EntryInput struct {
 	Type        string   `json:"type"`
 	LinkURL     string   `json:"linkUrl"`
 	Date        string   `json:"date"`
+	EndDate     string   `json:"endDate"`
 	StartTime   string   `json:"startTime"`
 	EndTime     string   `json:"endTime"`
 	Color       string   `json:"color"`
@@ -140,27 +150,33 @@ type EntryInput struct {
 }
 
 type EntryPatch struct {
-	Title      *string  `json:"title"`
-	Content    *string  `json:"content"`
-	Type       *string  `json:"type"`
-	LinkURL    *string  `json:"linkUrl"`
-	Date       *string  `json:"date"`
-	StartTime  *string  `json:"startTime"`
-	EndTime    *string  `json:"endTime"`
-	Completed  *bool    `json:"completed"`
-	Pinned     *bool    `json:"pinned"`
-	Watched    *bool    `json:"watched"`
-	BoardID    *string  `json:"boardId"`
-	ColumnID   *string  `json:"columnId"`
-	ClearBoard bool     `json:"-"`
-	Color      *string  `json:"color"`
-	Recur      *string  `json:"recur"`
-	Remind     *int     `json:"remind"`
-	Tags       []string `json:"tags"`
-	HasTags    bool     `json:"-"`
+	Title      *string `json:"title"`
+	Content    *string `json:"content"`
+	Type       *string `json:"type"`
+	LinkURL    *string `json:"linkUrl"`
+	Date       *string `json:"date"`
+	EndDate    *string `json:"endDate"`
+	StartTime  *string `json:"startTime"`
+	EndTime    *string `json:"endTime"`
+	Completed  *bool   `json:"completed"`
+	Pinned     *bool   `json:"pinned"`
+	Watched    *bool   `json:"watched"`
+	BoardID    *string `json:"boardId"`
+	ColumnID   *string `json:"columnId"`
+	ClearBoard bool    `json:"-"`
+	Color      *string `json:"color"`
+	Recur      *string `json:"recur"`
+	Remind     *int    `json:"remind"`
+	// HasRemind distinguishes an explicit null (clear) from an absent field.
+	HasRemind bool     `json:"-"`
+	Tags      []string `json:"tags"`
+	HasTags   bool     `json:"-"`
 	// WorkspaceID/BlockedBy: nil = leave; "" = clear; uuid = set.
 	WorkspaceID *string `json:"workspaceId"`
 	BlockedBy   *string `json:"blockedBy"`
+	// RecurScope selects series or occurrence semantics for recurring tasks.
+	// Empty means series, preserving the pre-series API behavior.
+	RecurScope string `json:"recurScope"`
 }
 
 func New(db *pgxpool.Pool) *Store {
@@ -326,7 +342,7 @@ func (s *Store) ListEntries(ctx context.Context, userID, from, to, q string) ([]
 	`
 	args := []any{userID}
 	if from != "" {
-		query += ` AND date >= $2`
+		query += ` AND coalesce(end_date, date) >= $2`
 		args = append(args, from)
 	}
 	if to != "" {
@@ -358,22 +374,38 @@ func (s *Store) ListEntries(ctx context.Context, userID, from, to, q string) ([]
 }
 
 func (s *Store) CreateEntry(ctx context.Context, userID string, input EntryInput) (Entry, error) {
+	if input.EndDate == input.Date {
+		input.EndDate = ""
+	}
 	if input.Color == "" {
 		input.Color = "slate"
 	}
 	if input.Tags == nil {
 		input.Tags = []string{}
 	}
+	if input.Recur == "" {
+		input.Recur = "none"
+	}
+	var seriesID *string
+	seriesRole := "none"
+	if input.Recur != "none" && input.Type == "task" {
+		id := uuid.NewString()
+		seriesID = &id
+		seriesRole = "head"
+	}
 	var e Entry
 	err := e.scan(s.db.QueryRow(ctx, `
-		INSERT INTO entries (user_id, title, content, type, link_url, date, start_time, end_time, color, tags, recur, remind, account_id, board_id, column_id, position, dirty, workspace_id, blocked_by)
-		VALUES ($1, $2, $3, $4, $5, $6, nullif($7, '')::time, nullif($8, '')::time, $9, $10, coalesce(nullif($11, ''), 'none'), $12, $13::uuid, $14::uuid, $15::uuid, $16, $13 IS NOT NULL, nullif($17, '')::uuid, nullif($18, '')::uuid)
+		INSERT INTO entries (user_id, title, content, type, link_url, date, end_date, start_time, end_time, color, tags, recur, remind, account_id, board_id, column_id, position, dirty, workspace_id, blocked_by, series_id, series_role)
+		VALUES ($1, $2, $3, $4, $5, $6, nullif($7, '')::date, nullif($8, '')::time, nullif($9, '')::time, $10, $11, $12, $13, $14::uuid, $15::uuid, $16::uuid, $17, $14 IS NOT NULL, nullif($18, '')::uuid, nullif($19, '')::uuid, $20::uuid, $21)
 		RETURNING `+entryCols+`
-	`, userID, input.Title, input.Content, input.Type, input.LinkURL, input.Date, input.StartTime, input.EndTime, input.Color, input.Tags, input.Recur, input.Remind, input.AccountID, input.BoardID, input.ColumnID, input.Position, input.WorkspaceID, input.BlockedBy))
+	`, userID, input.Title, input.Content, input.Type, input.LinkURL, input.Date, input.EndDate, input.StartTime, input.EndTime, input.Color, input.Tags, input.Recur, input.Remind, input.AccountID, input.BoardID, input.ColumnID, input.Position, input.WorkspaceID, input.BlockedBy, seriesID, seriesRole))
 	return e, err
 }
 
 func (s *Store) UpdateEntry(ctx context.Context, userID, id string, patch EntryPatch) (Entry, error) {
+	if patch.RecurScope != "" && patch.RecurScope != "series" && patch.RecurScope != "occurrence" {
+		return Entry{}, ErrInvalid
+	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return Entry{}, err
@@ -384,6 +416,9 @@ func (s *Store) UpdateEntry(ctx context.Context, userID, id string, patch EntryP
 	if err != nil {
 		return Entry{}, err
 	}
+	original := current
+	wasCompleted := current.Completed
+
 	if patch.Title != nil {
 		current.Title = *patch.Title
 	}
@@ -398,6 +433,9 @@ func (s *Store) UpdateEntry(ctx context.Context, userID, id string, patch EntryP
 	}
 	if patch.Date != nil {
 		current.Date = *patch.Date
+	}
+	if patch.EndDate != nil {
+		current.EndDate = nilIfEmpty(*patch.EndDate)
 	}
 	if patch.StartTime != nil {
 		current.StartTime = patch.StartTime
@@ -431,7 +469,7 @@ func (s *Store) UpdateEntry(ctx context.Context, userID, id string, patch EntryP
 	if patch.Color != nil {
 		current.Color = *patch.Color
 	}
-	if patch.Remind != nil {
+	if patch.HasRemind {
 		current.Remind = patch.Remind
 	}
 	if patch.HasTags {
@@ -451,6 +489,16 @@ func (s *Store) UpdateEntry(ctx context.Context, userID, id string, patch EntryP
 		}
 	}
 
+	// Empty strings are the API's clearing representation for optional times;
+	// normalize before validation so a cleared end time is not ordered below
+	// the start time as if it were midnight-ish text.
+	if current.StartTime != nil && *current.StartTime == "" {
+		current.StartTime = nil
+	}
+	if current.EndTime != nil && *current.EndTime == "" {
+		current.EndTime = nil
+	}
+
 	// Re-validate the merged row so a partial patch cannot violate the
 	// time-ordering or recur-on-task rules the DB enforces.
 	if strings.TrimSpace(current.Title) == "" || current.Type == "" {
@@ -459,60 +507,183 @@ func (s *Store) UpdateEntry(ctx context.Context, userID, id string, patch EntryP
 	if current.Type != "task" && current.Recur != "none" {
 		return Entry{}, ErrInvalid
 	}
+	if current.EndDate != nil {
+		if current.Type != "event" || *current.EndDate < current.Date {
+			return Entry{}, ErrInvalid
+		}
+		if *current.EndDate == current.Date {
+			current.EndDate = nil
+		}
+	}
 	if current.StartTime == nil && current.EndTime != nil {
 		return Entry{}, ErrInvalid
 	}
-	if current.StartTime != nil && current.EndTime != nil && *current.EndTime <= *current.StartTime {
+	if current.EndDate != nil && current.StartTime != nil && current.EndTime == nil {
 		return Entry{}, ErrInvalid
+	}
+	if current.EndDate == nil && current.StartTime != nil && current.EndTime != nil && *current.EndTime <= *current.StartTime {
+		return Entry{}, ErrInvalid
+	}
+
+	// A recurring head drives the series. Rows written before series metadata
+	// existed have role none/no id and are bootstrapped on their first update.
+	sourceIsHead := seriesHeadCandidate(original)
+	if patch.RecurScope == "occurrence" && sourceIsHead && patch.Recur != nil && *patch.Recur != original.Recur {
+		return Entry{}, ErrInvalid
+	}
+	if original.SeriesRole == "member" && patch.Recur != nil && *patch.Recur != original.Recur {
+		// Recurrence is a property of the live series, not mutable history.
+		return Entry{}, ErrInvalid
+	}
+
+	seriesID := current.SeriesID
+	detachOccurrence := patch.RecurScope == "occurrence" && sourceIsHead
+	if original.SeriesRole == "detached" && patch.Recur != nil && *patch.Recur != "none" {
+		// Re-adding recurrence to a detached row starts a fresh series rather
+		// than silently re-attaching it to the old one.
+		current.SeriesID = nil
+		current.SeriesRole = "none"
+		seriesID = nil
+	}
+	if sourceIsHead {
+		if seriesID == nil {
+			id := uuid.NewString()
+			seriesID = &id
+		}
+		current.SeriesID = seriesID
+		if detachOccurrence {
+			current.SeriesRole = "detached"
+			current.Recur = "none"
+		} else {
+			current.SeriesRole = "head"
+		}
+	}
+	if current.SeriesRole == "head" && current.Recur == "none" {
+		// Ending recurrence leaves this active occurrence as a one-off; it is
+		// not completed history merely because the series stopped.
+		current.SeriesRole = "detached"
+	}
+
+	completionSpawns := patch.Completed != nil && *patch.Completed && !wasCompleted &&
+		current.Type == "task" && current.Recur != "none" &&
+		current.SeriesRole != "member" && current.SeriesRole != "detached"
+	if completionSpawns {
+		if seriesID == nil {
+			id := uuid.NewString()
+			seriesID = &id
+		}
+		current.SeriesID = seriesID
+		current.SeriesRole = "member"
+	} else if current.Type == "task" && !current.Completed && current.Recur != "none" && current.SeriesID == nil && current.SeriesRole == "none" {
+		// Turning a one-off task into a recurring one starts a new series now;
+		// the first completion then only rotates the head forward.
+		id := uuid.NewString()
+		seriesID = &id
+		current.SeriesID = seriesID
+		current.SeriesRole = "head"
+	}
+	if current.SeriesRole == "" {
+		current.SeriesRole = "none"
+	}
+	if current.SeriesRole == "none" {
+		current.SeriesID = nil
 	}
 
 	// Snapshot the pre-update row so every change is recoverable.
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO entry_revisions (entry_id, user_id, title, content, type, link_url, date, start_time, end_time, completed, color, tags, recur, remind)
-		SELECT id, user_id, title, content, type, link_url, date, start_time, end_time, completed, color, tags, recur, remind
+		INSERT INTO entry_revisions (entry_id, user_id, title, content, type, link_url, date, end_date, start_time, end_time, completed, color, tags, recur, remind)
+		SELECT id, user_id, title, content, type, link_url, date, end_date, start_time, end_time, completed, color, tags, recur, remind
 		FROM entries WHERE id = $1
 	`, id); err != nil {
 		return Entry{}, err
 	}
 
 	// Rescheduling clears the reminder so it can fire again.
-	resetRemind := patch.Remind != nil || patch.StartTime != nil || patch.Date != nil
+	resetRemind := patch.HasRemind || patch.StartTime != nil || patch.Date != nil
 
 	var e Entry
 	err = e.scan(tx.QueryRow(ctx, `
 		UPDATE entries
 		SET title = $1, content = $2, type = $3, link_url = $4, date = $5,
+		    end_date = nullif($22, '')::date,
 		    start_time = nullif($6, '')::time, end_time = nullif($7, '')::time,
 		    completed = $8, color = $9, tags = $10, recur = $11, remind = $12,
 		    pinned = $16, board_id = $17::uuid, column_id = $18::uuid, watched = $19,
 		    workspace_id = $20::uuid, blocked_by = $21::uuid,
+		    series_id = $23::uuid, series_role = $24,
 		    dirty = CASE WHEN account_id IS NOT NULL THEN true ELSE dirty END,
 		    reminded_at = CASE WHEN $15 THEN NULL ELSE reminded_at END
 		WHERE id = $13 AND user_id = $14
 		RETURNING `+entryCols+`
 	`, current.Title, current.Content, current.Type, current.LinkURL, current.Date,
 		strOrEmpty(current.StartTime), strOrEmpty(current.EndTime),
-		current.Completed, current.Color, current.Tags, current.Recur, current.Remind, id, userID, resetRemind, current.Pinned, current.BoardID, current.ColumnID, current.Watched, current.WorkspaceID, current.BlockedBy))
+		current.Completed, current.Color, current.Tags, current.Recur, current.Remind, id, userID, resetRemind, current.Pinned, current.BoardID, current.ColumnID, current.Watched, current.WorkspaceID, current.BlockedBy, strOrEmpty(current.EndDate), current.SeriesID, current.SeriesRole))
 	if err != nil {
 		return Entry{}, err
 	}
 
-	// Completing a recurring task spawns its next occurrence.
-	if patch.Completed != nil && *patch.Completed && e.Type == "task" && e.Recur != "none" {
-		next, ok := NextRecurDate(e.Date, e.Recur)
-		if ok {
-			_, err = tx.Exec(ctx, `
-				INSERT INTO entries (user_id, title, content, type, link_url, date, start_time, end_time, color, tags, recur)
-				VALUES ($1, $2, $3, $4, $5, $6, nullif($7, '')::time, nullif($8, '')::time, $9, $10, $11)
-			`, userID, e.Title, e.Content, e.Type, e.LinkURL, next,
-				strOrEmpty(e.StartTime), strOrEmpty(e.EndTime), e.Color, e.Tags, e.Recur)
-			if err != nil {
+	if detachOccurrence {
+		if seriesID == nil {
+			return Entry{}, ErrInvalid
+		}
+		if _, err := insertNextSeriesOccurrence(ctx, tx, userID, original, *seriesID); err != nil {
+			return Entry{}, err
+		}
+	}
+
+	// Completing the active head materializes exactly one next occurrence.
+	if completionSpawns && seriesID != nil {
+		exists, err := seriesHeadExists(ctx, tx, userID, *seriesID, e.ID)
+		if err != nil {
+			return Entry{}, err
+		}
+		if !exists {
+			if _, err := insertNextSeriesOccurrence(ctx, tx, userID, e, *seriesID); err != nil {
 				return Entry{}, err
 			}
 		}
 	}
 
 	return e, tx.Commit(ctx)
+}
+
+// seriesHeadCandidate reports whether an entry can drive future occurrences.
+// Uncompleted legacy recurring rows predate series metadata and are treated as
+// heads until their first completion or series-aware edit assigns a series id;
+// completed legacy rows are history, not dormant heads.
+func seriesHeadCandidate(e Entry) bool {
+	return e.Type == "task" && !e.Completed && e.Recur != "none" && e.SeriesRole != "member" && e.SeriesRole != "detached"
+}
+
+func seriesHeadExists(ctx context.Context, tx pgx.Tx, userID, seriesID, excludeID string) (bool, error) {
+	var exists bool
+	err := tx.QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM entries
+			WHERE user_id = $1 AND series_id = $2::uuid AND series_role = 'head'
+			  AND id <> $3::uuid AND deleted_at IS NULL
+		)
+	`, userID, seriesID, excludeID).Scan(&exists)
+	return exists, err
+}
+
+// insertNextSeriesOccurrence materializes the occurrence after source. The
+// series template travels with the active head, so series-scoped edits shape
+// future occurrences while completed history remains unchanged.
+func insertNextSeriesOccurrence(ctx context.Context, tx pgx.Tx, userID string, source Entry, seriesID string) (Entry, error) {
+	next, ok := NextRecurDate(source.Date, source.Recur)
+	if !ok {
+		return Entry{}, ErrInvalid
+	}
+	var out Entry
+	err := out.scan(tx.QueryRow(ctx, `
+		INSERT INTO entries (user_id, title, content, type, link_url, date, start_time, end_time, color, tags, recur, remind, board_id, column_id, workspace_id, series_id, series_role)
+		VALUES ($1, $2, $3, $4, $5, $6, nullif($7, '')::time, nullif($8, '')::time, $9, $10, $11, $12, $13::uuid, $14::uuid, $15::uuid, $16::uuid, 'head')
+		RETURNING `+entryCols+`
+	`, userID, source.Title, source.Content, source.Type, source.LinkURL, next,
+		strOrEmpty(source.StartTime), strOrEmpty(source.EndTime), source.Color, source.Tags, source.Recur, source.Remind,
+		source.BoardID, source.ColumnID, source.WorkspaceID, seriesID))
+	return out, err
 }
 
 func strOrEmpty(s *string) string {
@@ -567,6 +738,48 @@ func (s *Store) DeleteEntry(ctx context.Context, userID, id string) error {
 	return nil
 }
 
+// SkipEntry soft-deletes the active recurring occurrence as an exception and
+// atomically materializes the next series head. The skipped row stays in trash
+// as a detached one-off, so restoring it cannot split the series.
+func (s *Store) SkipEntry(ctx context.Context, userID, id string) (Entry, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Entry{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	current, err := s.entryTx(ctx, tx, userID, id)
+	if err != nil {
+		return Entry{}, err
+	}
+	if current.Completed || !seriesHeadCandidate(current) {
+		return Entry{}, ErrInvalid
+	}
+	seriesID := current.SeriesID
+	if seriesID == nil {
+		id := uuid.NewString()
+		seriesID = &id
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE entries
+		SET deleted_at = now(), series_id = $3::uuid, series_role = 'detached', recur = 'none'
+		WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+	`, id, userID, *seriesID)
+	if err != nil {
+		return Entry{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		return Entry{}, ErrNotFound
+	}
+	// Insert after the old head has been detached: the partial unique index
+	// allows exactly one live head per series.
+	next, err := insertNextSeriesOccurrence(ctx, tx, userID, current, *seriesID)
+	if err != nil {
+		return Entry{}, err
+	}
+	return next, tx.Commit(ctx)
+}
+
 // AllUserIDs returns every user id — used by the nightly backup.
 func (s *Store) AllUserIDs(ctx context.Context) ([]string, error) {
 	rows, err := s.db.Query(ctx, `SELECT id::text FROM users`)
@@ -586,7 +799,9 @@ func (s *Store) AllUserIDs(ctx context.Context) ([]string, error) {
 }
 
 // RestoreEntries re-inserts exported entries under the user, skipping IDs that
-// already exist. Sync metadata is stripped — a restored entry is local.
+// already exist. Sync metadata is stripped - a restored entry is local. Board
+// references survive only when the board/column restored or already exists for
+// this user; otherwise the entry itself still restores detached.
 func (s *Store) RestoreEntries(ctx context.Context, userID string, entries []Entry) (int, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -598,11 +813,24 @@ func (s *Store) RestoreEntries(ctx context.Context, userID string, entries []Ent
 		if e.Title == "" || e.Type == "" || e.Date == "" {
 			continue
 		}
+		seriesRole := e.SeriesRole
+		if seriesRole == "" {
+			seriesRole = "none"
+		}
+		seriesID := e.SeriesID
+		if seriesRole == "none" {
+			seriesID = nil
+		}
 		tag, err := tx.Exec(ctx, `
-			INSERT INTO entries (id, user_id, title, content, type, link_url, date, start_time, end_time, completed, color, tags, recur, remind)
-			VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, nullif($8, '')::time, nullif($9, '')::time, $10, $11, coalesce($12::text[], '{}'::text[]), coalesce(nullif($13, ''), 'none'), $14)
+			INSERT INTO entries (id, user_id, title, content, type, link_url, date, start_time, end_time, completed, pinned, color, tags, recur, remind, board_id, column_id, position, end_date, series_id, series_role)
+			SELECT $1::uuid, $2, $3, $4, $5, $6, $7, nullif($8, '')::time, nullif($9, '')::time, $10, $15,
+			       $11, coalesce($12::text[], '{}'::text[]), coalesce(nullif($13, ''), 'none'), $14,
+			       b.id, c.id, CASE WHEN b.id IS NOT NULL THEN $18::double precision END, nullif($19, '')::date, $20::uuid, $21
+			FROM (SELECT 1) AS one
+			LEFT JOIN boards b ON b.id = $16::uuid AND b.user_id = $2
+			LEFT JOIN board_columns c ON c.id = $17::uuid AND c.board_id = b.id
 			ON CONFLICT (id) DO NOTHING
-		`, e.ID, userID, e.Title, e.Content, e.Type, e.LinkURL, e.Date, strOr(e.StartTime), strOr(e.EndTime), e.Completed, e.Color, e.Tags, e.Recur, e.Remind)
+		`, e.ID, userID, e.Title, e.Content, e.Type, e.LinkURL, e.Date, strOr(e.StartTime), strOr(e.EndTime), e.Completed, e.Color, e.Tags, e.Recur, e.Remind, e.Pinned, e.BoardID, e.ColumnID, e.Position, strOr(e.EndDate), seriesID, seriesRole)
 		if err != nil {
 			return imported, err
 		}
@@ -626,6 +854,7 @@ type Revision struct {
 	Content   string    `json:"content"`
 	Type      string    `json:"type"`
 	Date      string    `json:"date"`
+	EndDate   *string   `json:"endDate,omitempty"`
 	StartTime *string   `json:"startTime,omitempty"`
 	EndTime   *string   `json:"endTime,omitempty"`
 	Completed bool      `json:"completed"`
@@ -639,7 +868,7 @@ type Revision struct {
 // EntryRevisions lists snapshots for an entry, newest first (capped at 50).
 func (s *Store) EntryRevisions(ctx context.Context, userID, entryID string) ([]Revision, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT id::text, entry_id::text, title, coalesce(content, ''), type, date::text,
+		SELECT id::text, entry_id::text, title, coalesce(content, ''), type, date::text, end_date::text,
 		       to_char(start_time, 'HH24:MI'), to_char(end_time, 'HH24:MI'),
 		       completed, color, tags, recur, remind, saved_at
 		FROM entry_revisions
@@ -654,7 +883,7 @@ func (s *Store) EntryRevisions(ctx context.Context, userID, entryID string) ([]R
 	out := []Revision{}
 	for rows.Next() {
 		var r Revision
-		if err := rows.Scan(&r.ID, &r.EntryID, &r.Title, &r.Content, &r.Type, &r.Date, &r.StartTime, &r.EndTime,
+		if err := rows.Scan(&r.ID, &r.EntryID, &r.Title, &r.Content, &r.Type, &r.Date, &r.EndDate, &r.StartTime, &r.EndTime,
 			&r.Completed, &r.Color, &r.Tags, &r.Recur, &r.Remind, &r.SavedAt); err != nil {
 			return nil, err
 		}
@@ -665,6 +894,8 @@ func (s *Store) EntryRevisions(ctx context.Context, userID, entryID string) ([]R
 
 // RestoreRevision copies a snapshot's fields back onto the live entry. The
 // pre-restore state is snapshotted first so a restore is itself revertible.
+// Recurrence is not restored onto members or detached exceptions: it belongs
+// to the live series, and re-applying it to history could split the series.
 func (s *Store) RestoreRevision(ctx context.Context, userID, entryID, revID string) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -672,8 +903,8 @@ func (s *Store) RestoreRevision(ctx context.Context, userID, entryID, revID stri
 	}
 	defer tx.Rollback(ctx)
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO entry_revisions (entry_id, user_id, title, content, type, link_url, date, start_time, end_time, completed, color, tags, recur, remind)
-		SELECT id, user_id, title, content, type, link_url, date, start_time, end_time, completed, color, tags, recur, remind
+		INSERT INTO entry_revisions (entry_id, user_id, title, content, type, link_url, date, end_date, start_time, end_time, completed, color, tags, recur, remind)
+		SELECT id, user_id, title, content, type, link_url, date, end_date, start_time, end_time, completed, color, tags, recur, remind
 		FROM entries WHERE id = $1
 	`, entryID); err != nil {
 		return err
@@ -681,8 +912,10 @@ func (s *Store) RestoreRevision(ctx context.Context, userID, entryID, revID stri
 	tag, err := tx.Exec(ctx, `
 		UPDATE entries e
 		SET title = r.title, content = r.content, type = r.type, link_url = r.link_url,
-		    date = r.date, start_time = r.start_time, end_time = r.end_time,
-		    completed = r.completed, color = r.color, tags = r.tags, recur = r.recur, remind = r.remind,
+		    date = r.date, end_date = r.end_date, start_time = r.start_time, end_time = r.end_time,
+		    completed = r.completed, color = r.color, tags = r.tags,
+		    recur = CASE WHEN e.series_role IN ('member', 'detached') THEN e.recur ELSE r.recur END,
+		    remind = r.remind,
 		    dirty = CASE WHEN e.account_id IS NOT NULL THEN true ELSE e.dirty END,
 		    reminded_at = NULL
 		FROM entry_revisions r
@@ -754,6 +987,7 @@ func (s *Store) entryTx(ctx context.Context, tx pgx.Tx, userID, id string) (Entr
 		SELECT `+entryCols+`
 		FROM entries
 		WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+		FOR UPDATE
 	`, id, userID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Entry{}, ErrNotFound
@@ -767,16 +1001,16 @@ func (s *Store) Settings(ctx context.Context, userID string) (Settings, error) {
 		SELECT country, show_holidays, theme, week_start, accent, timezone, coalesce(city, ''), quota_mb,
 		       coalesce(to_char(digest_time,'HH24:MI'), ''), widget_token, api_token, default_rate, coalesce(github_token,''),
 		       modules, active_workspace::text, default_view, nameday_country, invidious_url,
-		       coalesce(people_share_token, '') FROM settings WHERE user_id = $1
-	`, userID).Scan(&settings.Country, &settings.ShowHolidays, &settings.Theme, &settings.WeekStart, &settings.Accent, &settings.Timezone, &settings.City, &settings.QuotaMB, &settings.DigestTime, &settings.WidgetToken, &settings.ApiToken, &settings.DefaultRate, &settings.GithubToken, &settings.Modules, &settings.ActiveWorkspace, &settings.DefaultView, &settings.NamedayCountry, &settings.InvidiousURL, &settings.PeopleShareToken)
+		       coalesce(people_share_token, ''), calendar_density FROM settings WHERE user_id = $1
+	`, userID).Scan(&settings.Country, &settings.ShowHolidays, &settings.Theme, &settings.WeekStart, &settings.Accent, &settings.Timezone, &settings.City, &settings.QuotaMB, &settings.DigestTime, &settings.WidgetToken, &settings.ApiToken, &settings.DefaultRate, &settings.GithubToken, &settings.Modules, &settings.ActiveWorkspace, &settings.DefaultView, &settings.NamedayCountry, &settings.InvidiousURL, &settings.PeopleShareToken, &settings.CalendarDensity)
 	return settings, err
 }
 
 func (s *Store) UpdateSettings(ctx context.Context, userID string, settings Settings) (Settings, error) {
 	var out Settings
 	err := s.db.QueryRow(ctx, `
-		INSERT INTO settings (user_id, country, show_holidays, theme, week_start, accent, timezone, city, digest_time, default_rate, github_token, modules, active_workspace, default_view, nameday_country, invidious_url)
-		VALUES ($1, $2, $3, $4, $5, $6, coalesce(nullif($7, ''), 'UTC'), nullif($8, ''), nullif($9, '')::time, $10, nullif($11, ''), coalesce($12::jsonb, '{}'::jsonb), $13::uuid, coalesce(nullif($14, ''), 'month'), $15, $16)
+		INSERT INTO settings (user_id, country, show_holidays, theme, week_start, accent, timezone, city, digest_time, default_rate, github_token, modules, active_workspace, default_view, nameday_country, invidious_url, calendar_density)
+		VALUES ($1, $2, $3, $4, $5, $6, coalesce(nullif($7, ''), 'UTC'), nullif($8, ''), nullif($9, '')::time, $10, nullif($11, ''), coalesce($12::jsonb, '{}'::jsonb), $13::uuid, coalesce(nullif($14, ''), 'month'), $15, $16, coalesce(nullif($17, ''), 'standard'))
 		ON CONFLICT (user_id) DO UPDATE
 		SET country = EXCLUDED.country,
 		    show_holidays = EXCLUDED.show_holidays,
@@ -792,12 +1026,14 @@ func (s *Store) UpdateSettings(ctx context.Context, userID string, settings Sett
 		    active_workspace = EXCLUDED.active_workspace,
 		    default_view = coalesce(EXCLUDED.default_view, 'month'),
 		    nameday_country = EXCLUDED.nameday_country,
-		    invidious_url = EXCLUDED.invidious_url
+		    invidious_url = EXCLUDED.invidious_url,
+		    calendar_density = EXCLUDED.calendar_density
 		RETURNING country, show_holidays, theme, week_start, accent, timezone, coalesce(city, ''), quota_mb,
 		          coalesce(to_char(digest_time,'HH24:MI'), ''), widget_token, api_token, default_rate, coalesce(github_token,''),
-		          modules, active_workspace::text, default_view, nameday_country, invidious_url
-	`, userID, settings.Country, settings.ShowHolidays, settings.Theme, settings.WeekStart, settings.Accent, settings.Timezone, settings.City, settings.DigestTime, settings.DefaultRate, settings.GithubToken, settings.Modules, settings.ActiveWorkspace, settings.DefaultView, settings.NamedayCountry, settings.InvidiousURL).
-		Scan(&out.Country, &out.ShowHolidays, &out.Theme, &out.WeekStart, &out.Accent, &out.Timezone, &out.City, &out.QuotaMB, &out.DigestTime, &out.WidgetToken, &out.ApiToken, &out.DefaultRate, &out.GithubToken, &out.Modules, &out.ActiveWorkspace, &out.DefaultView, &out.NamedayCountry, &out.InvidiousURL)
+		          modules, active_workspace::text, default_view, nameday_country, invidious_url,
+		          coalesce(people_share_token, ''), calendar_density
+	`, userID, settings.Country, settings.ShowHolidays, settings.Theme, settings.WeekStart, settings.Accent, settings.Timezone, settings.City, settings.DigestTime, settings.DefaultRate, settings.GithubToken, settings.Modules, settings.ActiveWorkspace, settings.DefaultView, settings.NamedayCountry, settings.InvidiousURL, settings.CalendarDensity).
+		Scan(&out.Country, &out.ShowHolidays, &out.Theme, &out.WeekStart, &out.Accent, &out.Timezone, &out.City, &out.QuotaMB, &out.DigestTime, &out.WidgetToken, &out.ApiToken, &out.DefaultRate, &out.GithubToken, &out.Modules, &out.ActiveWorkspace, &out.DefaultView, &out.NamedayCountry, &out.InvidiousURL, &out.PeopleShareToken, &out.CalendarDensity)
 	return out, err
 }
 
@@ -1181,15 +1417,15 @@ func (s *Store) AccountEntries(ctx context.Context, userID, accountID string) ([
 // supplies the full row; dirty stays false since the remote is authoritative.
 func (s *Store) UpsertSyncedEntry(ctx context.Context, userID, accountID string, e Entry) error {
 	_, err := s.db.Exec(ctx, `
-		INSERT INTO entries (id, user_id, title, content, type, date, start_time, end_time, color, external_uid, external_href, external_etag, account_id)
-		VALUES ($1, $2, $3, $4, 'event', $5, nullif($6, '')::time, nullif($7, '')::time, $8, $9, $10, $11, $12)
+		INSERT INTO entries (id, user_id, title, content, type, date, start_time, end_time, color, external_uid, external_href, external_etag, account_id, end_date)
+		VALUES ($1, $2, $3, $4, 'event', $5, nullif($6, '')::time, nullif($7, '')::time, $8, $9, $10, $11, $12, nullif($13, '')::date)
 		ON CONFLICT (external_uid) WHERE external_uid IS NOT NULL DO UPDATE SET
-			title = EXCLUDED.title, content = EXCLUDED.content, date = EXCLUDED.date,
+			title = EXCLUDED.title, content = EXCLUDED.content, date = EXCLUDED.date, end_date = EXCLUDED.end_date,
 			start_time = EXCLUDED.start_time, end_time = EXCLUDED.end_time,
 			external_href = EXCLUDED.external_href, external_etag = EXCLUDED.external_etag,
 			dirty = false
 	`, e.ID, userID, e.Title, e.Content, e.Date, strOrEmpty(e.StartTime), strOrEmpty(e.EndTime), e.Color,
-		e.ExternalUID, e.ExternalHref, e.ExternalETag, accountID)
+		e.ExternalUID, e.ExternalHref, e.ExternalETag, accountID, strOrEmpty(e.EndDate))
 	return err
 }
 

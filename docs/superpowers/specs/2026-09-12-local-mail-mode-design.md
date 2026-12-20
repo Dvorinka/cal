@@ -1,4 +1,10 @@
-# Local mail mode — design
+# Local mail mode - design
+
+> Status: superseded historical design document. Local mail-only mode is
+> legacy scope under `docs/product-direction.md` and is scheduled for removal.
+> Keep this file for implementation history only; do not use it as forward-
+> looking product guidance.
+
 
 Date: 2026-09-12
 Status: approved by user (chat)
@@ -89,7 +95,7 @@ compose holds `File[]` and defers to the backend.
   flag. Entering also sets `cal:import` so a later server connect offers the
   account import.
 
-`planner.ts`:
+`apps/web/src/stores/planner.ts`:
 
 - `mode: "server" | "local"` in state; `bootstrap()` short-circuits to a
   synthetic user (`{id:"local", email:"local device"}`) + cached settings when
@@ -104,8 +110,8 @@ compose holds `File[]` and defers to the backend.
 
 ### Shell
 
-`LocalShell.tsx` — minimal layout (brand + "local" chip, `MailPage`, footer
-"Connect a server" → `exitLocal()`, `Toasts`). Rendered by `App.tsx`'s `Shell`
+`apps/web/src/components/LocalShell.tsx` — minimal layout (brand + "local" chip, `MailPage`, footer
+"Connect a server" → `exitLocal()`, `Toasts`). Rendered by `apps/web/src/App.tsx`'s `Shell`
 when `mode === "local"`, after the public-board early return. Keeps the full
 planner shell (sidebar, palette, notifications, keybindings) untouched — no
 conditional clutter for a mode that deliberately has no calendar.

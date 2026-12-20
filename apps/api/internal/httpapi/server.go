@@ -52,6 +52,9 @@ func New(st *store.Store, holidays *calendar.HolidayCache) *gin.Engine {
 	}
 
 	router := gin.New()
+	if err := router.SetTrustedProxies(trustedProxyList()); err != nil {
+		panic("invalid TRUSTED_PROXIES: " + err.Error())
+	}
 	router.Use(gin.Recovery())
 	router.Use(securityHeaders())
 	router.Use(cors.New(cors.Config{
@@ -96,12 +99,14 @@ func New(st *store.Store, holidays *calendar.HolidayCache) *gin.Engine {
 	authed.POST("/entries/:id/refresh-link", server.refreshLink)
 	authed.POST("/entries", server.createEntry)
 	authed.PATCH("/entries/:id", server.updateEntry)
+	authed.POST("/entries/:id/skip", server.skipEntry)
 	authed.DELETE("/entries/:id", server.deleteEntry)
 	authed.GET("/entries/:id/revisions", server.entryRevisions)
 	authed.POST("/entries/:id/restore/:rev", server.restoreRevision)
 	authed.GET("/settings", server.settings)
 	authed.PUT("/settings", server.updateSettings)
 	authed.GET("/export", server.export)
+	authed.GET("/legacy/report", server.legacyReport)
 	authed.GET("/feeds", server.listFeeds)
 	authed.POST("/feeds", newRateLimiter(10, time.Minute), server.createFeed)
 	authed.DELETE("/feeds/:id", server.deleteFeed)
@@ -459,6 +464,26 @@ func (s *Server) updateEntry(c *gin.Context) {
 	c.JSON(http.StatusOK, entry)
 }
 
+func (s *Server) skipEntry(c *gin.Context) {
+	userID, id := currentUser(c).ID, c.Param("id")
+	next, err := s.store.SkipEntry(c.Request.Context(), userID, id)
+	if errors.Is(err, store.ErrNotFound) {
+		c.String(http.StatusNotFound, "entry not found")
+		return
+	}
+	if errors.Is(err, store.ErrInvalid) {
+		c.String(http.StatusBadRequest, "entry is not an active recurring occurrence")
+		return
+	}
+	if err != nil {
+		c.String(http.StatusInternalServerError, "failed to skip occurrence")
+		return
+	}
+	go s.fireWebhooks(context.Background(), userID, "entry.deleted", gin.H{"id": id})
+	go s.fireWebhooks(context.Background(), userID, "entry.created", next)
+	c.JSON(http.StatusCreated, next)
+}
+
 func (s *Server) deleteEntry(c *gin.Context) {
 	userID, id := currentUser(c).ID, c.Param("id")
 	// A synced delete writes a tombstone so the next sync can DELETE remotely.
@@ -525,37 +550,39 @@ func (s *Server) updateSettings(c *gin.Context) {
 	c.JSON(http.StatusOK, settings)
 }
 
+func (s *Server) legacyReport(c *gin.Context) {
+	report, err := s.store.LegacyDataReport(c.Request.Context(), currentUser(c).ID)
+	if err != nil {
+		c.String(http.StatusInternalServerError, "failed to load legacy data report")
+		return
+	}
+	c.JSON(http.StatusOK, report)
+}
+
 func (s *Server) export(c *gin.Context) {
 	user := currentUser(c)
-	entries, err := s.store.ListEntries(c.Request.Context(), user.ID, "", "", "")
+	data, err := collectExportData(c.Request.Context(), s.store, user.ID)
 	if err != nil {
-		c.String(http.StatusInternalServerError, "failed to export entries")
+		log.Printf("export user %s: %v", user.ID, err)
+		c.String(http.StatusInternalServerError, "failed to export data")
 		return
 	}
-	settings, err := s.store.Settings(c.Request.Context(), user.ID)
-	if err != nil {
-		c.String(http.StatusInternalServerError, "failed to export settings")
-		return
-	}
-	people, _ := s.store.ListPeople(c.Request.Context(), user.ID)
-	links, _ := s.store.AllPersonRelations(c.Request.Context(), user.ID)
-	timeline, _ := s.store.AllTimeline(c.Request.Context(), user.ID)
-	files, _ := s.store.ListFiles(c.Request.Context(), user.ID)
-	shopLists, _ := s.store.ListShoppingLists(c.Request.Context(), user.ID)
-	shopSections, _ := s.store.AllShoppingSections(c.Request.Context(), user.ID)
-	shopItems, _ := s.store.AllShoppingItems(c.Request.Context(), user.ID)
 	payload := gin.H{
 		"exportedAt":       time.Now().UTC().Format(time.RFC3339),
 		"user":             user,
-		"settings":         settings,
-		"entries":          entries,
-		"people":           people,
-		"personLinks":      links,
-		"personTimeline":   timeline,
-		"files":            files,
-		"shoppingLists":    shopLists,
-		"shoppingSections": shopSections,
-		"shoppingItems":    shopItems,
+		"settings":         data.Settings,
+		"entries":          data.Entries,
+		"people":           data.People,
+		"personLinks":      data.PersonLinks,
+		"personTimeline":   data.PersonTimeline,
+		"files":            data.Files,
+		"shoppingLists":    data.ShoppingLists,
+		"shoppingSections": data.ShoppingSections,
+		"shoppingItems":    data.ShoppingItems,
+		"boards":           data.Boards,
+		"boardColumns":     data.BoardColumns,
+		"timeEntries":      data.TimeEntries,
+		"mailAccounts":     data.MailAccounts,
 	}
 	if c.Query("format") != "zip" {
 		c.Header("Content-Disposition", `attachment; filename="cal-export.json"`)
@@ -575,7 +602,7 @@ func (s *Server) export(c *gin.Context) {
 		}
 	}
 	dir := filepath.Join(s.dataDir, "uploads", user.ID)
-	for _, f := range files {
+	for _, f := range data.Files {
 		if !reSafeName.MatchString(f.Name) {
 			continue
 		}
@@ -588,7 +615,9 @@ func (s *Server) export(c *gin.Context) {
 		}
 		_ = src.Close()
 	}
-	_ = zw.Close()
+	if err := zw.Close(); err != nil {
+		log.Printf("export zip user %s: %v", user.ID, err)
+	}
 }
 
 func (s *Server) holidays(c *gin.Context) {
@@ -710,6 +739,12 @@ func parsePatch(raw map[string]json.RawMessage) (store.EntryPatch, bool) {
 				return patch, false
 			}
 			patch.Date = &v
+		case "endDate":
+			var v string
+			if json.Unmarshal(value, &v) != nil || (v != "" && !validDate(v)) {
+				return patch, false
+			}
+			patch.EndDate = &v
 		case "startTime":
 			var v string
 			if json.Unmarshal(value, &v) != nil || !validTime(v) {
@@ -728,6 +763,19 @@ func parsePatch(raw map[string]json.RawMessage) (store.EntryPatch, bool) {
 				return patch, false
 			}
 			patch.Recur = &v
+		case "recurScope":
+			var v string
+			if json.Unmarshal(value, &v) != nil || (v != "series" && v != "occurrence") {
+				return patch, false
+			}
+			patch.RecurScope = v
+		case "remind":
+			var v *int
+			if json.Unmarshal(value, &v) != nil || (v != nil && (*v < 0 || *v > 10080)) {
+				return patch, false
+			}
+			patch.Remind = v
+			patch.HasRemind = true
 		case "completed":
 			var v bool
 			if json.Unmarshal(value, &v) != nil {
@@ -808,10 +856,19 @@ func validEntry(input store.EntryInput) bool {
 	if !validTime(input.StartTime) || !validTime(input.EndTime) {
 		return false
 	}
+	if input.EndDate != "" {
+		if input.Type != "event" || !validDate(input.EndDate) || input.EndDate < input.Date {
+			return false
+		}
+		if input.StartTime != "" && input.EndTime == "" && input.EndDate != input.Date {
+			return false
+		}
+	}
 	if input.StartTime == "" && input.EndTime != "" {
 		return false
 	}
-	if input.StartTime != "" && input.EndTime != "" && input.EndTime <= input.StartTime {
+	sameDay := input.EndDate == "" || input.EndDate == input.Date
+	if sameDay && input.StartTime != "" && input.EndTime != "" && input.EndTime <= input.StartTime {
 		return false
 	}
 	// The editor sends "none" for notes and events. Only a real rule is task-only.
@@ -867,7 +924,9 @@ func validSettings(settings store.Settings) bool {
 	}
 	validView := settings.DefaultView == "" || settings.DefaultView == "month" ||
 		settings.DefaultView == "week" || settings.DefaultView == "day"
-	return len(settings.Country) == 2 && validTheme && validView &&
+	validDensity := settings.CalendarDensity == "" || settings.CalendarDensity == "standard" ||
+		settings.CalendarDensity == "comfortable" || settings.CalendarDensity == "compact"
+	return len(settings.Country) == 2 && validTheme && validView && validDensity &&
 		(settings.WeekStart == "monday" || settings.WeekStart == "sunday")
 }
 
@@ -933,6 +992,24 @@ func securityHeaders() gin.HandlerFunc {
 		c.Header("Content-Security-Policy", "default-src 'self'")
 		c.Next()
 	}
+}
+
+func trustedProxyList() []string {
+	raw := strings.TrimSpace(os.Getenv("TRUSTED_PROXIES"))
+	if raw == "" {
+		return []string{"127.0.0.1", "::1"}
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if proxy := strings.TrimSpace(part); proxy != "" {
+			out = append(out, proxy)
+		}
+	}
+	if len(out) == 0 {
+		panic("TRUSTED_PROXIES has no usable entries")
+	}
+	return out
 }
 
 func env(key, fallback string) string {

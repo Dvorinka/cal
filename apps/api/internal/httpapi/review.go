@@ -9,6 +9,8 @@ import (
 	"sort"
 	"time"
 
+	"cal/apps/api/internal/store"
+
 	"github.com/gin-gonic/gin"
 )
 
@@ -40,12 +42,16 @@ func (s *Server) weekReview(ctx context.Context, userID string) (gin.H, error) {
 	done := 0
 	slipped := 0
 	notes := 0
+	events := 0
 	perDay := map[string]int{}
 	// Streak: consecutive days (ending today or yesterday) with ≥1 completion.
 	completedDays := map[string]bool{}
 	for _, e := range entries {
 		if e.Type == "note" {
 			notes++
+		}
+		if e.Type == "event" {
+			events++
 		}
 		if e.Type == "task" && e.Completed {
 			done++
@@ -58,6 +64,11 @@ func (s *Server) weekReview(ctx context.Context, userID string) (gin.H, error) {
 			slipped++
 		}
 	}
+	people, err := s.store.ListPeople(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	peopleDates := countPersonDatesInRange(people, from, to)
 	streak := 0
 	for d := now; ; d = d.AddDate(0, 0, -1) {
 		key := d.Format(time.DateOnly)
@@ -83,11 +94,52 @@ func (s *Server) weekReview(ctx context.Context, userID string) (gin.H, error) {
 		"tasksDone":    done,
 		"tasksSlipped": slipped,
 		"notesWritten": notes,
+		"events":       events,
+		"peopleDates":  peopleDates,
 		"streak":       streak,
 		"busiestDay":   busiest,
 		"busiestCount": busiestCount,
 		"perDay":       perDay,
 	}, nil
+}
+
+// countPersonDatesInRange expands birthdays and named yearly dates into the
+// inclusive review window. Feb 29 falls back to Feb 28 outside leap years,
+// matching the calendar and reminder surfaces.
+func countPersonDatesInRange(people []store.Person, from, to string) int {
+	start, err := time.Parse(time.DateOnly, from)
+	if err != nil {
+		return 0
+	}
+	end, err := time.Parse(time.DateOnly, to)
+	if err != nil {
+		return 0
+	}
+	count := 0
+	add := func(raw string) {
+		day, err := time.Parse(time.DateOnly, raw)
+		if err != nil {
+			return
+		}
+		for year := start.Year(); year <= end.Year(); year++ {
+			occ := time.Date(year, day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
+			if occ.Month() != day.Month() {
+				occ = time.Date(year, day.Month(), day.Day()-1, 0, 0, 0, 0, time.UTC)
+			}
+			if !occ.Before(start) && !occ.After(end) {
+				count++
+			}
+		}
+	}
+	for _, person := range people {
+		if person.Birthday != nil {
+			add(*person.Birthday)
+		}
+		for _, date := range person.Dates {
+			add(date.Date)
+		}
+	}
+	return count
 }
 
 // habitStreaks returns current streaks for recurring tasks tagged "habit".
@@ -103,11 +155,12 @@ func (s *Server) habitStreaks(c *gin.Context) {
 }
 
 type habit struct {
-	ID       string `json:"id"`
-	Title    string `json:"title"`
-	Recur    string `json:"recur"`
-	Streak   int    `json:"streak"`
-	LastDone string `json:"lastDone,omitempty"`
+	ID       string  `json:"id"`
+	Title    string  `json:"title"`
+	Recur    string  `json:"recur"`
+	SeriesID *string `json:"seriesId,omitempty"`
+	Streak   int     `json:"streak"`
+	LastDone string  `json:"lastDone,omitempty"`
 }
 
 // habitStreakList computes streaks — shared by the HTTP route and MCP tool.
@@ -116,35 +169,71 @@ func (s *Server) habitStreakList(ctx context.Context, userID string) ([]habit, e
 	if err != nil {
 		return nil, err
 	}
-	// Group completed task occurrences by (title, recur).
-	type key struct{ title, recur string }
-	done := map[key]map[string]bool{}
-	for _, e := range entries {
-		if e.Type != "task" || !e.Completed {
-			continue
+
+	// Series rows keep one identity across series-scoped title/recurrence
+	// edits. Pre-series rows fall back to the historical title+rule grouping.
+	keyFor := func(e store.Entry) string {
+		if e.SeriesID != nil && *e.SeriesID != "" {
+			return "series:" + *e.SeriesID
 		}
-		k := key{e.Title, e.Recur}
-		if done[k] == nil {
-			done[k] = map[string]bool{}
-		}
-		done[k][e.Date] = true
+		return "legacy:" + e.Title + "\x00" + e.Recur
 	}
-	out := []habit{}
-	seen := map[string]bool{}
+	type group struct {
+		rows []store.Entry
+		done map[string]bool
+	}
+	groups := map[string]*group{}
 	for _, e := range entries {
-		if e.Type != "task" || e.Recur == "none" || !hasTag(e.Tags, "habit") || seen[e.Title] {
+		if e.Type != "task" {
 			continue
 		}
-		seen[e.Title] = true
-		k := key{e.Title, e.Recur}
-		dates := done[k]
+		key := keyFor(e)
+		if groups[key] == nil {
+			groups[key] = &group{done: map[string]bool{}}
+		}
+		groups[key].rows = append(groups[key].rows, e)
+		if e.Completed {
+			groups[key].done[e.Date] = true
+		}
+	}
+
+	out := []habit{}
+	for _, g := range groups {
+		var representative *store.Entry
+		var legacy *store.Entry
+		hasSeriesMetadata := false
+		for i := range g.rows {
+			row := &g.rows[i]
+			if row.SeriesID != nil {
+				hasSeriesMetadata = true
+			}
+			if row.SeriesRole == "head" {
+				representative = row
+				break
+			}
+			if legacy == nil && row.Recur != "none" {
+				legacy = row
+			}
+		}
+		if representative == nil {
+			// Ended/deleted series no longer have a live habit to check off.
+			// Rows imported before series metadata still use the legacy path.
+			if hasSeriesMetadata {
+				continue
+			}
+			representative = legacy
+		}
+		if representative == nil || representative.Recur == "none" || !hasTag(representative.Tags, "habit") {
+			continue
+		}
+
 		streak := 0
 		lastDone := ""
 		d := time.Now()
-		step := recurStep(e.Recur)
+		step := recurStep(representative.Recur)
 		for i := 0; i < 400; i++ {
 			day := d.Format(time.DateOnly)
-			if dates[day] {
+			if g.done[day] {
 				streak++
 				if lastDone == "" {
 					lastDone = day
@@ -156,7 +245,10 @@ func (s *Server) habitStreakList(ctx context.Context, userID string) ([]habit, e
 			}
 			d = d.AddDate(step.years, step.months, step.days)
 		}
-		out = append(out, habit{ID: e.ID, Title: e.Title, Recur: e.Recur, Streak: streak, LastDone: lastDone})
+		out = append(out, habit{
+			ID: representative.ID, Title: representative.Title, Recur: representative.Recur,
+			SeriesID: representative.SeriesID, Streak: streak, LastDone: lastDone,
+		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Streak > out[j].Streak })
 	return out, nil

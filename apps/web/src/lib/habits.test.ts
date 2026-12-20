@@ -36,4 +36,14 @@ describe("openHabitOccurrence", () => {
     ];
     expect(openHabitOccurrence(entries, { title: "Run" }, today)).toBeUndefined();
   });
+
+
+  it("follows series identity when the active occurrence has been renamed", () => {
+    const entries = [
+      task({ id: "done", title: "Run", date: "2026-11-11", completed: true, seriesId: "series-1" }),
+      task({ id: "renamed", title: "Run faster", date: today, seriesId: "series-1" }),
+    ];
+    expect(openHabitOccurrence(entries, { title: "Run faster", seriesId: "series-1" }, today)?.id).toBe("renamed");
+  });
+
 });

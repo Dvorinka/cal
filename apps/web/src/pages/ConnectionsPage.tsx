@@ -2,6 +2,7 @@ import { CalendarDays, CalendarRange, Clapperboard, GitPullRequest, Link2, Mail,
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { PageHeader } from "../components/PageHeader";
+import { moduleOn } from "../lib/modules";
 import { reportErr, usePlanner } from "../stores/planner";
 
 interface Remote {
@@ -29,6 +30,7 @@ export function ConnectionsPage() {
   const loadFeeds = usePlanner((state) => state.loadFeeds);
   const loadAccounts = usePlanner((state) => state.loadAccounts);
   const [remote, setRemote] = useState<Remote>(EMPTY);
+  const mailOn = moduleOn(settings, "mail");
 
   useEffect(() => {
     void loadFeeds();
@@ -36,8 +38,12 @@ export function ConnectionsPage() {
     void api.googleStatus().then((g) => setRemote((s) => ({ ...s, google: g.connected }))).catch(reportErr("Could not load Google status"));
     void api.carddavAccounts().then((rows) => setRemote((s) => ({ ...s, carddav: rows.length }))).catch(reportErr("Could not load address books"));
     void api.webhooks().then((rows) => setRemote((s) => ({ ...s, hooks: rows.length }))).catch(reportErr("Could not load webhooks"));
-    void api.mailAccounts().then((rows) => setRemote((s) => ({ ...s, mail: rows.length }))).catch(reportErr("Could not load mail"));
-  }, [api, loadFeeds, loadAccounts]);
+    if (mailOn) {
+      void api.mailAccounts().then((rows) => setRemote((s) => ({ ...s, mail: rows.length }))).catch(reportErr("Could not load mail"));
+    } else {
+      setRemote((s) => ({ ...s, mail: 0 }));
+    }
+  }, [api, loadFeeds, loadAccounts, mailOn]);
 
   const calendars = feeds.filter((feed) => feed.kind !== "links").length;
   const channels = feeds.filter((feed) => feed.kind === "links").length;
@@ -56,7 +62,7 @@ export function ConnectionsPage() {
       key: "channels",
       icon: Clapperboard,
       title: "Channel feeds",
-      detail: "RSS items saved as link cards.",
+      detail: "Legacy RSS items saved as link cards.",
       status: channels ? `${channels} live` : "None",
       on: channels > 0,
       to: "/settings#set-feeds",
@@ -92,7 +98,7 @@ export function ConnectionsPage() {
       key: "github",
       icon: GitPullRequest,
       title: "GitHub",
-      detail: "Issues and pull requests become board cards.",
+      detail: "Legacy issues and pull requests become board cards.",
       status: settings.githubToken ? "Token saved" : "No token",
       on: Boolean(settings.githubToken),
       to: settings.githubToken ? "/github" : "/settings#set-integrations",
@@ -101,7 +107,7 @@ export function ConnectionsPage() {
       key: "mail",
       icon: Mail,
       title: "Mail",
-      detail: "IMAP inbox and SMTP send.",
+      detail: "Legacy IMAP inbox and SMTP send.",
       status: remote.mail === null ? "Checking" : remote.mail ? `${remote.mail} account${remote.mail === 1 ? "" : "s"}` : "Not connected",
       on: (remote.mail ?? 0) > 0,
       to: "/mail",
@@ -110,7 +116,7 @@ export function ConnectionsPage() {
       key: "invidious",
       icon: Play,
       title: "Invidious",
-      detail: "YouTube search without a Google key.",
+      detail: "Legacy YouTube search without a Google key.",
       status: settings.invidiousUrl ? hostOf(settings.invidiousUrl) : "Off",
       on: Boolean(settings.invidiousUrl),
       to: "/settings#set-integrations",
@@ -144,19 +150,25 @@ export function ConnectionsPage() {
     },
   ];
 
+  const visibleCards = cards.filter((card) => {
+    if (card.key === "github") return moduleOn(settings, "github");
+    if (card.key === "mail") return moduleOn(settings, "mail");
+    if (card.key === "channels" || card.key === "invidious") return moduleOn(settings, "links");
+    return true;
+  });
   const builtIn = new Set(["mcp", "ics"]);
-  const live = cards.filter((card) => card.on && !builtIn.has(card.key)).length;
+  const live = visibleCards.filter((card) => card.on && !builtIn.has(card.key)).length;
 
   return (
     <>
       <PageHeader title="Connections" sub={live === 0 ? "Nothing connected yet" : `${live} connected`}>
-        <Link className="btn btn-secondary" to="/settings#set-integrations">
+        <Link className="btn btn-secondary" to="/settings#set-feeds">
           <Unplug size={14} /> Configure
         </Link>
       </PageHeader>
       <div className="page-scroll" data-testid="connections-page">
         <div className="connect-grid">
-          {cards.map((card) => {
+          {visibleCards.map((card) => {
             const Icon = card.icon;
             return (
               <Link key={card.key} className="connect-card" to={card.to}>

@@ -1,0 +1,19 @@
+# docsync scans prose for repository drift. The gitignored ref/ directory
+# contains independent upstream reference repositories, not Cal sources; the
+# pin scanner does not honor gitignore, so tool pin findings are disabled here.
+dependency_files:
+  - package.json
+  - apps/web/package.json
+  - packages/api-client/package.json
+  - apps/api/go.mod
+  - apps/desktop/go.mod
+  - .github/workflows/*.yml
+ignore:
+  # install.sh creates these at runtime on the target machine.
+  - ./cal
+  - .env
+  # Prose mentions the metadata extension, not a repository path.
+  - .json
+  # See the ref/ note above.
+  - go
+  - node

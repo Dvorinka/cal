@@ -17,7 +17,7 @@ export default defineConfig(({ mode }) => {
         manifest: {
           name: "Cal",
           short_name: "Cal",
-          description: "Self-hosted minimal planner",
+          description: "Self-hosted personal calendar",
           theme_color: "#151513",
           background_color: "#151513",
           display: "standalone",

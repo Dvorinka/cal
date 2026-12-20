@@ -115,7 +115,7 @@ func (s *Store) ListEntriesScoped(ctx context.Context, userID, from, to, q, work
 		args = append(args, workspace)
 	}
 	if from != "" {
-		query += fmt.Sprintf(" AND date >= $%d", len(args)+1)
+		query += fmt.Sprintf(" AND coalesce(end_date, date) >= $%d", len(args)+1)
 		args = append(args, from)
 	}
 	if to != "" {
@@ -370,6 +370,7 @@ func (s *Store) MailCredentials(ctx context.Context, userID, id string) (MailAcc
 type DashboardStats struct {
 	TasksTotal   int            `json:"tasksTotal"`
 	TasksDone    int            `json:"tasksDone"`
+	OverdueTasks int            `json:"overdueTasks"`
 	DoneThisWeek int            `json:"doneThisWeek"`
 	WeekActivity map[string]int `json:"weekActivity"`
 	Deadlines    []Entry        `json:"deadlines"`
@@ -401,6 +402,14 @@ func (s *Store) Dashboard(ctx context.Context, userID, workspace string) (Dashbo
 		SELECT count(*) FILTER (WHERE NOT completed), count(*) FILTER (WHERE completed)
 		FROM entries WHERE user_id = $1 AND type = 'task' AND deleted_at IS NULL`+wsClause, wsArgs...).
 		Scan(&d.TasksTotal, &d.TasksDone)
+	if err != nil {
+		return d, err
+	}
+
+	err = s.db.QueryRow(ctx, `
+		SELECT count(*) FROM entries
+		WHERE user_id = $1 AND type = 'task' AND NOT completed AND deleted_at IS NULL
+		  AND date < current_date`+wsClause, wsArgs...).Scan(&d.OverdueTasks)
 	if err != nil {
 		return d, err
 	}

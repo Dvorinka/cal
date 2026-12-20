@@ -1,18 +1,19 @@
 import type { ActivityItem, Board, BoardColumn, EntryType, Recur, Revision } from "@cal/api-client";
 import { renderMarkdown } from "../lib/markdown";
 import { AnimatePresence, motion } from "framer-motion";
-import { CalendarClock, Check, History, Link2, ListOrdered, Paperclip, Pin, RefreshCw, StickyNote, Trash2 } from "lucide-react";
+import { CalendarClock, Check, History, Link2, ListOrdered, Paperclip, Pin, RefreshCw, SkipForward, StickyNote, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { creationEntryType, moduleForEntryType, moduleOn } from "../lib/modules";
 import { reportErr, usePlanner } from "../stores/planner";
 import { useUi } from "../stores/ui";
 
 const COLORS = ["slate", "mint", "sky", "violet", "amber", "orange", "rose", "red"] as const;
 
-const TYPE_META: { value: EntryType; label: string; icon: typeof Check }[] = [
-  { value: "task", label: "Task", icon: Check },
-  { value: "event", label: "Event", icon: CalendarClock },
-  { value: "note", label: "Note", icon: StickyNote },
-  { value: "link", label: "Link", icon: Link2 },
+const TYPE_META: { value: EntryType; label: string; description: string; icon: typeof Check }[] = [
+  { value: "task", label: "Task", description: "A dated commitment that can be completed.", icon: Check },
+  { value: "event", label: "Event", description: "A block of time on the calendar.", icon: CalendarClock },
+  { value: "note", label: "Note", description: "Markdown context attached to this date.", icon: StickyNote },
+  { value: "link", label: "Link", description: "A legacy bookmark preserved during migration.", icon: Link2 },
 ];
 
 const REMINDS: { value: number | ""; label: string }[] = [
@@ -38,10 +39,13 @@ export function EntryEditor() {
   const close = useUi((state) => state.closeEditor);
   const createEntry = usePlanner((state) => state.createEntry);
   const updateEntry = usePlanner((state) => state.updateEntry);
+  const skipEntry = usePlanner((state) => state.skipEntry);
   const deleteEntry = usePlanner((state) => state.deleteEntry);
   const toast = usePlanner((state) => state.toast);
 
   const entries = usePlanner((state) => state.entries);
+  const settings = usePlanner((state) => state.settings);
+  const boardsOn = moduleOn(settings, "boards");
   const workspaces = usePlanner((state) => state.workspaces);
   const accounts = usePlanner((state) => state.accounts);
   const loadAccounts = usePlanner((state) => state.loadAccounts);
@@ -50,6 +54,13 @@ export function EntryEditor() {
   // Resolve against the live store so optimistic updates (e.g. Done) re-render.
   const editing =
     editor.mode === "edit" ? (entries.find((e) => e.id === editor.entry.id) ?? editor.entry) : undefined;
+  // Link entries are legacy scope. They are offered only when that module is
+  // explicitly enabled; shared URLs still become date-bound notes.
+  const availableTypes = TYPE_META.filter((meta) => {
+    if (meta.value === "link") return moduleOn(settings, "links");
+    const module = moduleForEntryType(meta.value);
+    return !module || moduleOn(settings, module);
+  });
 
   // Backlinks: notes whose body links [[this title]].
   const linkedFrom = useMemo(() => {
@@ -62,10 +73,13 @@ export function EntryEditor() {
 
   const [title, setTitle] = useState("");
   const [type, setType] = useState<EntryType>("task");
+  const activeType = TYPE_META.find((meta) => meta.value === type) ?? TYPE_META[0];
   const [date, setDate] = useState("");
+  const [endDate, setEndDate] = useState("");
   const [startTime, setStartTime] = useState("");
   const [endTime, setEndTime] = useState("");
   const [recur, setRecur] = useState<Recur>("none");
+  const [recurScope, setRecurScope] = useState<"series" | "occurrence">("series");
   const [remind, setRemind] = useState<number | "">("");
   const [accountId, setAccountId] = useState("");
   const [boards, setBoards] = useState<Board[]>([]);
@@ -106,11 +120,14 @@ export function EntryEditor() {
     if (editor.mode === "create") {
       const p = editor.prefill ?? {};
       setTitle(p.title ?? "");
-      setType((p.type as typeof type) ?? "task");
+      const requestedType = (p.type as EntryType | undefined) ?? (editor.startTime ? "event" : "task");
+      setType(creationEntryType(settings, requestedType));
       setDate(editor.date);
+      setEndDate("");
       setStartTime(editor.startTime ?? "");
       setEndTime(editor.startTime ? addHour(editor.startTime) : "");
       setRecur(p.recur ?? "none");
+      setRecurScope("series");
       setRemind("");
       setAccountId("");
       setLinkUrl(p.linkUrl ?? "");
@@ -127,9 +144,11 @@ export function EntryEditor() {
       setTitle(e.title);
       setType(e.type);
       setDate(e.date);
+      setEndDate(e.endDate ?? "");
       setStartTime(e.startTime ?? "");
       setEndTime(e.endTime ?? "");
       setRecur(e.recur);
+      setRecurScope("series");
       setRemind(e.remind ?? "");
       setAccountId(e.accountId ?? "");
       setBoardId(e.boardId ?? "");
@@ -167,14 +186,21 @@ export function EntryEditor() {
     if (open && accounts.length === 0) void loadAccounts();
   }, [open, accounts.length, loadAccounts]);
 
+  useEffect(() => {
+    if (!open || !editing) return;
+    const module = moduleForEntryType(editing.type);
+    if (module && !moduleOn(settings, module)) close();
+  }, [open, editing, settings, close]);
+
   // Boards for the task board picker; columns load with the chosen board.
   useEffect(() => {
-    if (open) void api.boards().then(setBoards).catch(reportErr("Could not load boards"));
-  }, [open, api]);
+    if (open && boardsOn) void api.boards().then(setBoards).catch(reportErr("Could not load boards"));
+    if (!boardsOn) setBoards([]);
+  }, [open, api, boardsOn]);
   useEffect(() => {
-    if (boardId) void api.boardView(boardId).then((v) => setBoardCols(v.columns)).catch(reportErr("Could not load columns"));
+    if (boardId && boardsOn) void api.boardView(boardId).then((v) => setBoardCols(v.columns)).catch(reportErr("Could not load columns"));
     else setBoardCols([]);
-  }, [boardId, api]);
+  }, [boardId, api, boardsOn]);
 
   useEffect(() => {
     if (!open) return;
@@ -188,6 +214,14 @@ export function EntryEditor() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
+
+  const seriesEntry =
+    editing && editing.type === "task" && !editing.completed && editing.recur !== "none" && editing.seriesRole !== "member" && editing.seriesRole !== "detached"
+      ? editing
+      : undefined;
+  const editingSeries = seriesEntry !== undefined;
+  const occurrenceScope = editingSeries && recurScope === "occurrence";
+  const completedSeriesMember = editing?.seriesRole === "member";
 
   async function save() {
     let trimmed = title.trim();
@@ -203,32 +237,48 @@ export function EntryEditor() {
       toast("Set a start time or clear the end time");
       return;
     }
-    if (startTime && endTime && endTime <= startTime) {
-      toast("End time must be after the start time");
+    const multiDay = type === "event" && endDate > date;
+    if (type === "event" && endDate && endDate < date) {
+      toast("End date cannot be before the start date");
+      return;
+    }
+    if (multiDay && startTime && !endTime) {
+      toast("Timed multi-day events need an end time");
+      return;
+    }
+    if (!multiDay && startTime && endTime && endTime <= startTime) {
+      toast(type === "event" ? "End time must be after the start time, or set a later end date" : "End time must be after the start time");
       return;
     }
     setSaving(true);
+    const effectiveStartTime = type === "note" ? "" : startTime;
+    const effectiveEndTime = type === "note" ? "" : endTime;
+    const effectiveEndDate = type === "event" && endDate > date ? endDate : "";
     const fields = {
       title: trimmed,
       type,
       date,
-      startTime,
-      endTime,
+      endDate: effectiveEndDate,
+      startTime: effectiveStartTime,
+      endTime: effectiveEndTime,
       color,
       tags: tags.split(",").map((t) => t.trim()).filter(Boolean),
       content: content.trim(),
       linkUrl: type === "link" ? linkUrl.trim() : "",
       recur: type === "task" ? recur : ("none" as Recur),
-      remind: startTime && remind !== "" ? remind : null,
+      ...(editingSeries ? { recurScope } : {}),
+      remind: effectiveStartTime && remind !== "" ? remind : null,
       boardId: type === "task" && boardId ? boardId : undefined,
       columnId: type === "task" && boardId && columnId ? columnId : undefined,
       workspaceId: wsId, // "" clears to Personal
       blockedBy: type === "task" ? blockedBy : "",
     };
     try {
-      if (editing) await updateEntry(editing.id, fields);
-      else await createEntry({ ...fields, type, accountId: accountId || undefined });
-      close();
+      if (editing) {
+        if (await updateEntry(editing.id, fields)) close();
+      } else if (await createEntry({ ...fields, type, accountId: accountId || undefined })) {
+        close();
+      }
     } finally {
       setSaving(false);
     }
@@ -261,16 +311,96 @@ export function EntryEditor() {
               className="editor-title"
               value={title}
               onChange={(event) => setTitle(event.target.value)}
-              placeholder={type === "note" ? "Untitled note" : type === "event" ? "Event title" : type === "link" ? "Link title" : "Task title"}
+              placeholder={type === "note" ? "Note title" : type === "event" ? "What is happening?" : type === "link" ? "Legacy link title" : "What needs to happen?"}
               aria-label="Title"
             />
-            <div className="seg" role="group" aria-label="Entry type">
-              {TYPE_META.map(({ value, label, icon: Icon }) => (
-                <button key={value} type="button" className={type === value ? "active" : ""} onClick={() => setType(value)}>
+            <div className="seg" role="group" aria-label="Calendar entry type" aria-describedby="entry-type-help">
+              {availableTypes.map(({ value, label, icon: Icon }) => (
+                <button key={value} type="button" className={type === value ? "active" : ""} aria-pressed={type === value} onClick={() => setType(value)}>
                   <Icon size={13} /> {label}
                 </button>
               ))}
             </div>
+            <p className="type-help" id="entry-type-help">{activeType.description}</p>
+
+            <div className={`editor-row ${type === "task" || type === "event" ? "" : "single"}`}>
+              <label className="field">
+                <span>Date</span>
+                <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+              </label>
+              {type === "event" && (
+                <label className="field">
+                  <span>End date</span>
+                  <input className="input" type="date" value={endDate} min={date} onChange={(e) => setEndDate(e.target.value)} />
+                </label>
+              )}
+              {type === "task" && (
+                <label className="field">
+                  <span>Repeat</span>
+                  <select className="select" value={recur} disabled={occurrenceScope || completedSeriesMember} onChange={(e) => setRecur(e.target.value as Recur)}>
+                    {RECURS.map((r) => (
+                      <option key={r.value} value={r.value}>
+                        {r.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+            {editingSeries && type === "task" && (
+              <div className="series-scope" data-testid="series-scope">
+                <span className="series-scope-label">Apply changes to</span>
+                <div className="seg small" role="group" aria-label="Recurring task edit scope">
+                  <button type="button" className={recurScope === "series" ? "active" : ""} aria-pressed={recurScope === "series"} onClick={() => setRecurScope("series")}>
+                    Series
+                  </button>
+                  <button type="button" className={recurScope === "occurrence" ? "active" : ""} aria-pressed={recurScope === "occurrence"} onClick={() => setRecurScope("occurrence")}>
+                    Only this occurrence
+                  </button>
+                </div>
+                <p className="series-note">
+                  {recurScope === "occurrence"
+                    ? "This becomes a one-off task. The series continues from the original schedule."
+                    : recur === "none"
+                      ? "The series ends after this occurrence. Completed occurrences stay unchanged."
+                      : "Future occurrences use these details. Completed occurrences stay unchanged."}
+                </p>
+              </div>
+            )}
+            {editing?.seriesRole === "detached" && (
+              <p className="series-note">One-off occurrence detached from its series.</p>
+            )}
+            {completedSeriesMember && (
+              <p className="series-note">Completed occurrence. Changes affect only this history entry; recurrence stays fixed.</p>
+            )}
+            {type !== "note" && (
+              <div className="editor-row">
+                <label className="field">
+                  <span>Start</span>
+                  <input className="input" type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
+                </label>
+                <label className="field">
+                  <span>End</span>
+                  <input className="input" type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
+                </label>
+                {startTime && (
+                  <label className="field">
+                    <span>Reminder</span>
+                    <select
+                      className="select"
+                      value={remind}
+                      onChange={(e) => setRemind(e.target.value === "" ? "" : Number(e.target.value))}
+                    >
+                      {REMINDS.map((r) => (
+                        <option key={r.label} value={r.value}>
+                          {r.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+            )}
 
             {type === "note" ? (
               <div className="note-editor">
@@ -374,57 +504,7 @@ export function EntryEditor() {
                   </div>
                 )}
               </div>
-            ) : (
-              <>
-                <div className="editor-row">
-                  <label className="field">
-                    <span>Date</span>
-                    <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-                  </label>
-                  <label className="field">
-                    <span>Repeats</span>
-                    <select
-                      className="select"
-                      value={type === "task" ? recur : "none"}
-                      disabled={type !== "task"}
-                      onChange={(e) => setRecur(e.target.value as Recur)}
-                    >
-                      {RECURS.map((r) => (
-                        <option key={r.value} value={r.value}>
-                          {r.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-                <div className="editor-row">
-                  <label className="field">
-                    <span>Start</span>
-                    <input className="input" type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
-                  </label>
-                  <label className="field">
-                    <span>End</span>
-                    <input className="input" type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
-                  </label>
-                  {startTime && (
-                    <label className="field">
-                      <span>Remind</span>
-                      <select
-                        className="select"
-                        value={remind}
-                        onChange={(e) => setRemind(e.target.value === "" ? "" : Number(e.target.value))}
-                      >
-                        {REMINDS.map((r) => (
-                          <option key={r.label} value={r.value}>
-                            {r.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                </div>
-              </>
-            )}
+            ) : null}
             {accounts.length > 0 && (
               <div className="editor-row">
                 <label className="field">
@@ -481,7 +561,7 @@ export function EntryEditor() {
                 )}
               </div>
             )}
-            {type === "task" && boards.length > 0 && (
+            {type === "task" && boardsOn && boards.length > 0 && (
               <div className="editor-row">
                 <label className="field">
                   <span>Board</span>
@@ -567,14 +647,6 @@ export function EntryEditor() {
                 </div>
               </label>
             )}
-            {type === "note" && (
-              <div className="editor-row">
-                <label className="field">
-                  <span>File under</span>
-                  <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-                </label>
-              </div>
-            )}
             <div className="field">
               <span>Color</span>
               <div className="dots">
@@ -601,7 +673,7 @@ export function EntryEditor() {
             </label>
             {type !== "note" && (
               <label className="field">
-                <span>Details</span>
+                <span>Context</span>
                 <textarea
                   className="textarea"
                   value={content}
@@ -704,22 +776,44 @@ export function EntryEditor() {
                     <input
                       type="checkbox"
                       checked={editing.completed}
-                      onChange={(e) => void updateEntry(editing.id, { completed: e.target.checked })}
+                      onChange={(e) => {
+                        const completed = e.target.checked;
+                        void updateEntry(editing.id, { completed }).then((ok) => {
+                          // Completion rotates the series server-side. Keeping this
+                          // stale head open would make later saves look like series
+                          // edits while only changing immutable history.
+                          if (ok && completed && seriesEntry) close();
+                        });
+                      }}
                     />
                     <i />
                   </span>
                 </label>
               )}
+              {seriesEntry && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    void skipEntry(seriesEntry.id).then((ok) => {
+                      if (ok) close();
+                    });
+                  }}
+                >
+                  <SkipForward size={14} /> Skip occurrence
+                </button>
+              )}
               {editing && (
                 <button
                   type="button"
                   className="btn btn-danger"
+                  title={seriesEntry ? "Move the active occurrence to trash and stop future occurrences. Past occurrences stay in history." : undefined}
                   onClick={() => {
                     void deleteEntry(editing.id);
                     close();
                   }}
                 >
-                  <Trash2 size={14} /> Delete
+                  <Trash2 size={14} /> {seriesEntry ? "Stop series" : "Delete"}
                 </button>
               )}
               <span className="spacer" />
@@ -744,8 +838,8 @@ function addHour(time: string): string {
 }
 
 const NOTE_TEMPLATES: { label: string; body: string }[] = [
-  { label: "Meeting notes", body: "# Meeting — \n\n**Attendees:** \n\n## Agenda\n- \n\n## Notes\n\n## Action items\n- [ ] \n" },
-  { label: "Daily standup", body: "**Yesterday:** \n\n**Today:** \n\n**Blocked by:** \n" },
-  { label: "Decision log", body: "# Decision: \n\n**Context:** \n\n**Options considered:**\n- \n\n**Chose:** \n\n**Why:** \n" },
-  { label: "Project brief", body: "# \n\n**Goal:** \n\n**Scope:** in / out\n\n**Milestones:**\n- [ ] \n\n**Open questions:**\n- \n" },
+  { label: "Meeting notes", body: "# Meeting — \n\n**Attendees:** \n\n## Agenda\n- \n\n## Notes\n\n## Follow-up\n- [ ] \n" },
+  { label: "Daily journal", body: "## Today\n\n## What mattered\n\n## Tomorrow\n" },
+  { label: "Day plan", body: "## Must happen\n- [ ] \n\n## Around the calendar\n\n## If there is time\n- [ ] \n" },
+  { label: "Event recap", body: "# \n\n**When:** \n\n**Who was there:** \n\n## Notes\n\n## Next time\n" },
 ];

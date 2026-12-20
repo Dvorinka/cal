@@ -101,7 +101,7 @@ export function LinksPage() {
         >
           <SquarePlay size={13} /> YouTube
         </button>
-        <button type="button" className="btn btn-primary" onClick={() => openCreate(todayIso())}>
+        <button type="button" className="btn btn-primary" onClick={() => openCreate(todayIso(), undefined, { type: "link" })}>
           <Plus size={14} strokeWidth={2.5} /> Save link
         </button>
       </PageHeader>

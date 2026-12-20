@@ -12,10 +12,10 @@ import (
 )
 
 // ExistingIDs returns the subset of ids already present for the user.
-// Table is one of entries | people | person_timeline | files.
+// Table is one of entries | people | person_timeline | files | boards | time_entries.
 func (s *Store) ExistingIDs(ctx context.Context, table, userID string, ids []string) (map[string]bool, error) {
 	switch table {
-	case "entries", "people", "person_timeline", "files":
+	case "entries", "people", "person_timeline", "files", "boards", "time_entries":
 	default:
 		return nil, fmt.Errorf("unknown table %q", table)
 	}

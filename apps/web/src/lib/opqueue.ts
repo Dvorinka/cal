@@ -7,6 +7,7 @@ import type { EntryInput, EntryPatch } from "@cal/api-client";
 export type PendingOp =
   | { kind: "create"; id: string; input: EntryInput }
   | { kind: "update"; id: string; patch: EntryPatch }
+  | { kind: "skip"; id: string }
   | { kind: "delete"; id: string };
 
 const KEY = "cal:opq";

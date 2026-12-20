@@ -51,7 +51,7 @@ builds the same matrix without creating a release — useful for verifying CI.
 | macOS | unsigned | Gatekeeper blocks open → right-click → *Open*, or remove quarantine |
 | Android | signed (debug) or `CAL_STORE_PASSWORD`/`CAL_KEY_PASSWORD` secrets for release | debug APK installs fine |
 
-Signing steps in `release.yml` are **gated on secrets** — they activate the
+Signing steps in `.github/workflows/release.yml` are **gated on secrets** — they activate the
 moment the secrets exist, no workflow edit needed.
 
 ## Windows signing

@@ -51,13 +51,14 @@ function Shell() {
   useEffect(() => {
     if (!user || mode === "local") return;
     const onKey = (event: KeyboardEvent) => {
-      const tag = (event.target as HTMLElement).tagName;
-      const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      const target = event.target as HTMLElement;
+      const typing = target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         paletteOpen ? closePalette() : openPalette();
         return;
       }
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (typing || paletteOpen || editor.mode !== "closed" || contextMenu) return;
       switch (event.key) {
         case "1":
@@ -79,7 +80,10 @@ function Shell() {
           break;
         case "ArrowLeft":
         case "ArrowRight":
-          if (onCalendar) shift(event.key === "ArrowLeft" ? -1 : 1);
+          if (onCalendar) {
+            event.preventDefault();
+            shift(event.key === "ArrowLeft" ? -1 : 1);
+          }
           break;
         case "Escape":
           setContextMenu(undefined);
@@ -193,7 +197,8 @@ function Gated({ children }: { children: React.ReactNode }) {
 }
 
 // ShareTarget receives PWA share_target GETs (?title=&text=&url=) and opens
-// the editor prefilled — a shared URL becomes a link entry, text a note.
+// the editor prefilled. URLs are captured inside date-bound notes; the
+// standalone link entry type is legacy scope.
 function ShareTarget() {
   const [params] = useSearchParams();
   const openCreate = useUi((s) => s.openCreate);
@@ -202,12 +207,20 @@ function ShareTarget() {
     const url = params.get("url") ?? "";
     const title = params.get("title") ?? "";
     const text = params.get("text") ?? "";
-    const isLink = /^https?:\/\//i.test(url || text);
+    const shared = url || text;
+    const isLink = /^https?:\/\//i.test(shared);
+    let host = "Shared note";
+    if (isLink) {
+      try {
+        host = new URL(shared).hostname.replace(/^www\./, "");
+      } catch {
+        // keep the generic title
+      }
+    }
     openCreate(undefined, undefined, {
-      title: title || (isLink ? "" : text).slice(0, 120),
-      linkUrl: url || (isLink ? text : ""),
-      content: isLink ? "" : text,
-      type: isLink ? "link" : "note",
+      title: title || (isLink ? host : text).slice(0, 120),
+      content: isLink ? `${shared}${text && text !== shared ? `\n\n${text}` : ""}` : text,
+      type: "note",
     });
     navigate("/", { replace: true });
   }, [params, openCreate, navigate]);

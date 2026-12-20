@@ -14,7 +14,7 @@ export function LocalShell() {
         <MailPage />
         <footer className="local-foot">
           <span className="local-chip">
-            <CalendarDays size={12} /> Local mode — nothing leaves this device except your mail
+            <CalendarDays size={12} /> Legacy local mode - nothing leaves this device except your mail
           </span>
           <button type="button" className="btn btn-secondary btn-xs" onClick={exitLocal}>
             <PlugZap size={12} /> Connect a server

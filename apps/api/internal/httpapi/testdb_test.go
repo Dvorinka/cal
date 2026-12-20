@@ -65,6 +65,14 @@ func testDatabaseURL(t *testing.T) string {
 // token for the registered test user.
 func newTestServer(t *testing.T) (*httptest.Server, string) {
 	t.Helper()
+	srv, session, _, _ := newTestServerWithStore(t)
+	return srv, session
+}
+
+// newTestServerWithStore is newTestServer plus access to the store and data
+// directory for tests of server-internal jobs such as nightly backups.
+func newTestServerWithStore(t *testing.T) (*httptest.Server, string, *store.Store, string) {
+	t.Helper()
 	base := testDatabaseURL(t)
 
 	admin, err := sql.Open("pgx", base)
@@ -112,8 +120,10 @@ func newTestServer(t *testing.T) (*httptest.Server, string) {
 	}
 	t.Cleanup(pool.Close)
 
-	t.Setenv("DATA_DIR", t.TempDir())
-	router := New(store.New(pool), calendar.NewHolidayCache())
+	dataDir := t.TempDir()
+	t.Setenv("DATA_DIR", dataDir)
+	st := store.New(pool)
+	router := New(st, calendar.NewHolidayCache())
 	srv := httptest.NewServer(router)
 	t.Cleanup(srv.Close)
 
@@ -125,7 +135,7 @@ func newTestServer(t *testing.T) (*httptest.Server, string) {
 	if err := json.Unmarshal([]byte(resp), &reg); err != nil || reg.Session == "" {
 		t.Fatalf("register: %s", resp)
 	}
-	return srv, reg.Session
+	return srv, reg.Session, st, dataDir
 }
 
 // doJSON sends a request; session "" = anonymous.

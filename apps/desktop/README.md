@@ -77,13 +77,12 @@ when something fails.
 
 ## Android / iOS
 
-The same web app ships via Capacitor — see `apps/web/android/` and
+The same web app ships via Capacitor - see `apps/web/android/` and
 `apps/web/ios/`. Native builds ask for a server URL on first login (the API
-is not embedded on mobile) and authenticate with a Bearer session. On
-Android, the login screen also offers **local mode** — no server at all:
-the `CalMail` plugin (`dev.cal.app.CalMailPlugin`) does IMAP/SMTP on-device
-with Jakarta Mail, and accounts live in Keystore-encrypted SharedPreferences.
-Connecting a server later offers to import the local accounts.
+is not embedded on mobile) and authenticate with a Bearer session.
+Android currently still contains a legacy mail-only **local mode**. That mode
+is outside the calendar-first product direction and is scheduled for removal;
+do not build new mobile behavior on it.
 Debug and signed-release builds:
 
 ```bash

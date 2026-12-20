@@ -66,7 +66,8 @@ var mcpTools = []gin.H{
 			"properties": gin.H{
 				"title":     gin.H{"type": "string"},
 				"type":      gin.H{"type": "string", "enum": []string{"task", "note", "link", "event"}},
-				"date":      gin.H{"type": "string", "description": "YYYY-MM-DD"},
+				"date":      gin.H{"type": "string", "description": "Start date YYYY-MM-DD"},
+				"endDate":   gin.H{"type": "string", "description": "Inclusive end date YYYY-MM-DD (events only)"},
 				"startTime": gin.H{"type": "string", "description": "HH:MM"},
 				"endTime":   gin.H{"type": "string", "description": "HH:MM"},
 				"color":     gin.H{"type": "string", "enum": []string{"slate", "mint", "sky", "violet", "amber", "orange", "rose", "red"}},
@@ -81,23 +82,34 @@ var mcpTools = []gin.H{
 	},
 	{
 		"name":        "update_entry",
-		"description": "Patch an entry. Only provided fields change. Set completed=true on a recurring task to spawn the next occurrence.",
+		"description": "Patch an entry. Only provided fields change. Set completed=true on a recurring task to rotate the series. recurScope=series (default) shapes future occurrences; recurScope=occurrence detaches this instance as a one-off.",
 		"inputSchema": gin.H{
 			"type": "object",
 			"properties": gin.H{
-				"id":        gin.H{"type": "string"},
-				"title":     gin.H{"type": "string"},
-				"date":      gin.H{"type": "string"},
-				"startTime": gin.H{"type": "string"},
-				"endTime":   gin.H{"type": "string"},
-				"completed": gin.H{"type": "boolean"},
-				"color":     gin.H{"type": "string"},
-				"tags":      gin.H{"type": "array", "items": gin.H{"type": "string"}},
-				"content":   gin.H{"type": "string"},
-				"recur":     gin.H{"type": "string"},
-				"remind":    gin.H{"type": "integer"},
+				"id":         gin.H{"type": "string"},
+				"title":      gin.H{"type": "string"},
+				"date":       gin.H{"type": "string"},
+				"endDate":    gin.H{"type": "string", "description": "Inclusive end date YYYY-MM-DD; empty clears"},
+				"startTime":  gin.H{"type": "string"},
+				"endTime":    gin.H{"type": "string"},
+				"completed":  gin.H{"type": "boolean"},
+				"color":      gin.H{"type": "string"},
+				"tags":       gin.H{"type": "array", "items": gin.H{"type": "string"}},
+				"content":    gin.H{"type": "string"},
+				"recur":      gin.H{"type": "string"},
+				"recurScope": gin.H{"type": "string", "enum": []string{"series", "occurrence"}},
+				"remind":     gin.H{"type": "integer"},
 			},
 			"required": []string{"id"},
+		},
+	},
+	{
+		"name":        "skip_occurrence",
+		"description": "Skip one active recurring-task occurrence. The skipped occurrence moves to trash as a detached one-off and the series continues; returns the next active occurrence.",
+		"inputSchema": gin.H{
+			"type":       "object",
+			"properties": gin.H{"id": gin.H{"type": "string"}},
+			"required":   []string{"id"},
 		},
 	},
 	{
@@ -705,6 +717,13 @@ func (s *Server) mcpCall(c *gin.Context, user store.User, req rpcRequest) {
 		if _, ok := raw["tags"]; ok {
 			entryPatch.HasTags = true
 		}
+		if _, ok := raw["remind"]; ok {
+			entryPatch.HasRemind = true
+			if entryPatch.Remind != nil && (*entryPatch.Remind < 0 || *entryPatch.Remind > 10080) {
+				fail("remind must be between 0 and 10080 minutes")
+				return
+			}
+		}
 		updated, err := s.store.UpdateEntry(ctx, user.ID, id, entryPatch)
 		if errors.Is(err, store.ErrNotFound) {
 			fail("entry not found")
@@ -717,6 +736,23 @@ func (s *Server) mcpCall(c *gin.Context, user store.User, req rpcRequest) {
 			return
 		}
 		data, _ := json.Marshal(updated)
+		respond(toolText(string(data), false))
+
+	case "skip_occurrence":
+		var args struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal(params.Arguments, &args)
+		next, err := s.store.SkipEntry(ctx, user.ID, args.ID)
+		if errors.Is(err, store.ErrInvalid) {
+			fail("entry is not an active recurring occurrence")
+			return
+		}
+		if err != nil {
+			fail("entry not found")
+			return
+		}
+		data, _ := json.Marshal(next)
 		respond(toolText(string(data), false))
 
 	case "delete_entry":
@@ -1536,6 +1572,22 @@ func validateEntryInput(input *store.EntryInput) error {
 	}
 	if input.Recur != "none" && input.Type != "task" {
 		return errors.New("only tasks can recur")
+	}
+	if input.EndDate != "" {
+		end, err := time.Parse(time.DateOnly, input.EndDate)
+		if err != nil {
+			return errors.New("endDate must be YYYY-MM-DD")
+		}
+		start, _ := time.Parse(time.DateOnly, input.Date)
+		if input.Type != "event" {
+			return errors.New("only events can span multiple days")
+		}
+		if end.Before(start) {
+			return errors.New("endDate cannot be before date")
+		}
+		if end.After(start) && input.StartTime != "" && input.EndTime == "" {
+			return errors.New("timed multi-day events need endTime")
+		}
 	}
 	return nil
 }

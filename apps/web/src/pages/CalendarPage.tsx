@@ -3,13 +3,15 @@ import { MonthView } from "../components/MonthView";
 import { TimeGridView } from "../components/TimeGridView";
 import { TopBar } from "../components/TopBar";
 import { rangeFor } from "../lib/date";
-import { moduleOn } from "../lib/modules";
+import { moduleForEntryType, moduleOn } from "../lib/modules";
+import { overlappingTimedEntries, type TimePatch } from "../lib/conflicts";
+import { moveSpanPatch } from "../lib/multiday";
 import { personDatesInRange } from "../lib/people";
 import { usePlanner } from "../stores/planner";
 import { useUi } from "../stores/ui";
 
 export function CalendarPage() {
-  const { user, entries, feedEvents, holidays, people, settings, loadEntries, updateEntry, loadHolidays, loadFeeds, loadFeedEvents, loadPeople } =
+  const { user, entries, feedEvents, holidays, people, settings, loadEntries, updateEntry, loadHolidays, loadFeeds, loadFeedEvents, loadPeople, toast } =
     usePlanner();
   const { view, anchor, hiddenTypes, hiddenFeeds } = useUi();
 
@@ -42,9 +44,38 @@ export function CalendarPage() {
     void loadFeedEvents({ from: range.from, to: range.to });
   }, [user, range.from, range.to, feedsKey, loadFeedEvents]);
 
-  const visible = entries.filter((entry) => !hiddenTypes.has(entry.type));
+  const visible = entries.filter((entry) => {
+    if (hiddenTypes.has(entry.type)) return false;
+    const module = moduleForEntryType(entry.type);
+    return !module || moduleOn(settings, module);
+  });
   const visibleFeeds = feedEvents.filter((event) => !hiddenFeeds.has(event.feedId));
   const shownHolidays = settings.showHolidays ? holidays : [];
+
+  function patchCalendarTime(id: string, patch: TimePatch, action: "moved" | "resized") {
+    const before = entries.find((entry) => entry.id === id);
+    if (!before) {
+      void updateEntry(id, patch);
+      return;
+    }
+    const conflicts = overlappingTimedEntries([...entries, ...visibleFeeds], before, patch).length;
+    void updateEntry(id, patch).then((saved) => {
+      if (!saved) return;
+      const label = action === "moved" ? "Entry moved" : "Entry resized";
+      const conflictCopy = conflicts === 0 ? "" : ` - overlaps ${conflicts} timed ${conflicts === 1 ? "entry" : "entries"}`;
+      toast(label + conflictCopy, {
+        label: "Undo",
+        run: () => {
+          void updateEntry(id, {
+            date: before.date,
+            endDate: before.endDate ?? "",
+            startTime: before.startTime ?? "",
+            endTime: before.endTime ?? "",
+          });
+        },
+      });
+    });
+  }
 
   // Birthdays/anniversaries expand client-side — they recur yearly, so any
   // range works once people are loaded. Workspace-scoped like the entries.
@@ -70,7 +101,11 @@ export function CalendarPage() {
           holidays={shownHolidays}
           personDates={personDates}
           weekStart={settings.weekStart}
-          onMoveEntry={(id, date) => void updateEntry(id, { date })}
+          density={settings.calendarDensity}
+          onMoveEntry={(id, date) => {
+            const moved = entries.find((entry) => entry.id === id);
+            patchCalendarTime(id, moved ? moveSpanPatch(moved, date) : { date }, "moved");
+          }}
         />
       ) : (
         <TimeGridView
@@ -81,7 +116,8 @@ export function CalendarPage() {
           holidays={shownHolidays}
           personDates={personDates}
           weekStart={settings.weekStart}
-          onMoveEntry={(id, patch) => void updateEntry(id, patch)}
+          density={settings.calendarDensity}
+          onMoveEntry={(id, patch, action = "moved") => patchCalendarTime(id, patch, action)}
         />
       )}
     </>

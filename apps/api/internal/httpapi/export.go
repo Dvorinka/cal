@@ -21,6 +21,7 @@ import (
 	"cal/apps/api/internal/store"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 const (
@@ -40,11 +41,17 @@ type exportPayload struct {
 	ShoppingLists    []store.ShoppingList    `json:"shoppingLists"`
 	ShoppingSections []store.ShoppingSection `json:"shoppingSections"`
 	ShoppingItems    []store.ShoppingItem    `json:"shoppingItems"`
+	Boards           []store.BoardExport     `json:"boards"`
+	BoardColumns     []store.BoardColumn     `json:"boardColumns"`
+	TimeEntries      []store.TimeEntry       `json:"timeEntries"`
+	MailAccounts     []store.MailAccount     `json:"mailAccounts"`
 }
 
 // restoreJSON accepts the /export payload - plain JSON, or the zip archive
 // (cal-export.json manifest + files/<name> binaries) - and re-inserts
-// entries, people, person links, timeline items and file rows. Additive:
+// entries, boards, time logs, people, person links, timeline items and file
+// rows. Mail accounts are metadata-only because passwords are never exported.
+// Additive:
 // existing IDs are skipped, so a restore never clobbers current data.
 // ?dry=1 parses the same payload and reports what a restore would merge —
 // counts per collection, existing-ID conflicts, orphaned rows — without
@@ -69,13 +76,38 @@ func (s *Server) restoreJSON(c *gin.Context) {
 		c.String(http.StatusBadRequest, "expected a Cal export file")
 		return
 	}
+	if hasInvalidRestoreUUID(body) {
+		c.String(http.StatusBadRequest, "export contains an invalid id")
+		return
+	}
+	if hasInvalidRestoreSeries(body) {
+		c.String(http.StatusBadRequest, "export contains an invalid series")
+		return
+	}
 	userID := currentUser(c).ID
 	ctx := c.Request.Context()
 	if c.Query("dry") == "1" {
 		s.previewRestore(c, userID, body, binaries)
 		return
 	}
+	// Boards first: entries restore their card placement only when the board
+	// and column already exist.
+	boards, err := s.store.RestoreBoards(ctx, userID, body.Boards)
+	if err != nil {
+		c.String(http.StatusInternalServerError, "restore failed")
+		return
+	}
+	boardColumns, err := s.store.RestoreBoardColumns(ctx, userID, body.BoardColumns)
+	if err != nil {
+		c.String(http.StatusInternalServerError, "restore failed")
+		return
+	}
 	imported, err := s.store.RestoreEntries(ctx, userID, body.Entries)
+	if err != nil {
+		c.String(http.StatusInternalServerError, "restore failed")
+		return
+	}
+	timeEntries, err := s.store.RestoreTimeEntries(ctx, userID, body.TimeEntries)
 	if err != nil {
 		c.String(http.StatusInternalServerError, "restore failed")
 		return
@@ -124,7 +156,102 @@ func (s *Server) restoreJSON(c *gin.Context) {
 		"restored": imported, "people": people, "links": links, "timeline": timeline,
 		"files": files, "filesSkipped": len(body.Files) - files,
 		"shoppingLists": shopLists, "shoppingSections": shopSections, "shoppingItems": shopItems,
+		"boards": boards, "boardColumns": boardColumns, "timeEntries": timeEntries,
+		"mailAccountsRequirePassword": len(body.MailAccounts),
 	})
+}
+
+func invalidUUID(value string) bool {
+	if value == "" {
+		return false
+	}
+	_, err := uuid.Parse(value)
+	return err != nil
+}
+
+func invalidUUIDPtr(value *string) bool {
+	return value != nil && invalidUUID(*value)
+}
+
+// hasInvalidRestoreSeries rejects unknown roles or active series rows without
+// a series id before any collection writes. Empty roles mean pre-series exports
+// and are normalized to none during restore.
+func hasInvalidRestoreSeries(body exportPayload) bool {
+	for _, entry := range body.Entries {
+		switch entry.SeriesRole {
+		case "", "none":
+			continue
+		case "head", "member", "detached":
+			if entry.SeriesID == nil || *entry.SeriesID == "" {
+				return true
+			}
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// hasInvalidRestoreUUID rejects malformed persisted identifiers before any
+// collection writes. Empty required ids keep the historical skip behavior;
+// non-empty malformed ids make the import invalid rather than partially applied.
+func hasInvalidRestoreUUID(body exportPayload) bool {
+	for _, entry := range body.Entries {
+		if invalidUUID(entry.ID) || invalidUUIDPtr(entry.BoardID) || invalidUUIDPtr(entry.ColumnID) || invalidUUIDPtr(entry.SeriesID) {
+			return true
+		}
+	}
+	for _, board := range body.Boards {
+		if invalidUUID(board.ID) {
+			return true
+		}
+	}
+	for _, column := range body.BoardColumns {
+		if invalidUUID(column.ID) || invalidUUID(column.BoardID) {
+			return true
+		}
+	}
+	for _, entry := range body.TimeEntries {
+		if invalidUUID(entry.ID) || invalidUUIDPtr(entry.EntryID) || invalidUUIDPtr(entry.ProjectID) {
+			return true
+		}
+	}
+	for _, person := range body.People {
+		if invalidUUID(person.ID) || invalidUUIDPtr(person.WorkspaceID) {
+			return true
+		}
+	}
+	for _, link := range body.PersonLinks {
+		if invalidUUID(link.PersonID) || invalidUUID(link.OtherID) {
+			return true
+		}
+	}
+	for _, item := range body.PersonTimeline {
+		if invalidUUID(item.ID) || invalidUUID(item.PersonID) {
+			return true
+		}
+	}
+	for _, file := range body.Files {
+		if invalidUUID(file.ID) || invalidUUIDPtr(file.WorkspaceID) || invalidUUIDPtr(file.PersonID) {
+			return true
+		}
+	}
+	for _, list := range body.ShoppingLists {
+		if invalidUUID(list.ID) {
+			return true
+		}
+	}
+	for _, section := range body.ShoppingSections {
+		if invalidUUID(section.ID) || invalidUUID(section.ListID) {
+			return true
+		}
+	}
+	for _, item := range body.ShoppingItems {
+		if invalidUUID(item.ID) || invalidUUID(item.ListID) || invalidUUIDPtr(item.SectionID) {
+			return true
+		}
+	}
+	return false
 }
 
 // parseExportPayload decodes a restore body — plain JSON or the zip archive —
@@ -166,10 +293,12 @@ func parseExportPayload(f *os.File, size int64) (exportPayload, map[string]*zip.
 	}
 	if len(body.Entries) == 0 && len(body.People) == 0 && len(body.PersonLinks) == 0 &&
 		len(body.PersonTimeline) == 0 && len(body.Files) == 0 && len(body.ShoppingLists) == 0 &&
-		len(body.ShoppingSections) == 0 && len(body.ShoppingItems) == 0 {
+		len(body.ShoppingSections) == 0 && len(body.ShoppingItems) == 0 && len(body.Boards) == 0 &&
+		len(body.BoardColumns) == 0 && len(body.TimeEntries) == 0 && len(body.MailAccounts) == 0 {
 		return body, nil, false
 	}
-	if len(body.Entries) > 50000 || len(body.People) > 20000 {
+	if len(body.Entries) > 50000 || len(body.People) > 20000 || len(body.Boards) > 10000 ||
+		len(body.BoardColumns) > 50000 || len(body.TimeEntries) > 100000 || len(body.MailAccounts) > 1000 {
 		return body, nil, false
 	}
 	return body, binaries, true
@@ -309,6 +438,43 @@ func (s *Server) previewRestore(c *gin.Context, userID string, body exportPayloa
 	}
 	itemExisting, _ := s.store.ExistingShoppingIDs(ctx, "shopping_items", userID, itemIDs)
 
+	// Boards and columns: cards themselves are counted in entries; these counts
+	// are only the board structure.
+	boardIDs := make([]string, 0, len(body.Boards))
+	payloadBoards := map[string]bool{}
+	for _, b := range body.Boards {
+		if b.ID != "" && b.Name != "" {
+			boardIDs = append(boardIDs, b.ID)
+			payloadBoards[b.ID] = true
+		}
+	}
+	boardExisting, _ := s.store.ExistingIDs(ctx, "boards", userID, boardIDs)
+
+	refBoards := make([]string, 0, len(body.BoardColumns))
+	for _, col := range body.BoardColumns {
+		refBoards = append(refBoards, col.BoardID)
+	}
+	ownedBoards, _ := s.store.ExistingIDs(ctx, "boards", userID, refBoards)
+	boardKnown := func(id string) bool { return payloadBoards[id] || ownedBoards[id] }
+	columnIDs := make([]string, 0, len(body.BoardColumns))
+	columnOrphans := 0
+	for _, col := range body.BoardColumns {
+		if col.ID == "" || col.BoardID == "" || col.Name == "" || !boardKnown(col.BoardID) {
+			columnOrphans++
+			continue
+		}
+		columnIDs = append(columnIDs, col.ID)
+	}
+	columnExisting, _ := s.store.ExistingBoardColumnIDs(ctx, userID, columnIDs)
+
+	timeIDs := make([]string, 0, len(body.TimeEntries))
+	for _, entry := range body.TimeEntries {
+		if entry.ID != "" && !entry.StartAt.IsZero() {
+			timeIDs = append(timeIDs, entry.ID)
+		}
+	}
+	timeExisting, _ := s.store.ExistingIDs(ctx, "time_entries", userID, timeIDs)
+
 	c.JSON(http.StatusOK, gin.H{
 		"dryRun":           true,
 		"entries":          gin.H{"total": len(body.Entries), "new": len(entryIDs) - len(entryExisting), "existing": len(entryExisting), "invalid": len(body.Entries) - len(entryIDs)},
@@ -319,6 +485,10 @@ func (s *Server) previewRestore(c *gin.Context, userID string, body exportPayloa
 		"shoppingLists":    gin.H{"total": len(body.ShoppingLists), "new": len(shopListIDs) - len(shopListExisting), "existing": len(shopListExisting), "invalid": len(body.ShoppingLists) - len(shopListIDs)},
 		"shoppingSections": gin.H{"total": len(body.ShoppingSections), "new": len(secIDs) - len(secExisting), "existing": len(secExisting), "orphaned": secOrphans},
 		"shoppingItems":    gin.H{"total": len(body.ShoppingItems), "new": len(itemIDs) - len(itemExisting), "existing": len(itemExisting), "orphaned": itemOrphans},
+		"boards":           gin.H{"total": len(body.Boards), "new": len(boardIDs) - len(boardExisting), "existing": len(boardExisting), "invalid": len(body.Boards) - len(boardIDs)},
+		"boardColumns":     gin.H{"total": len(body.BoardColumns), "new": len(columnIDs) - len(columnExisting), "existing": len(columnExisting), "orphaned": columnOrphans},
+		"timeEntries":      gin.H{"total": len(body.TimeEntries), "new": len(timeIDs) - len(timeExisting), "existing": len(timeExisting), "invalid": len(body.TimeEntries) - len(timeIDs)},
+		"mailAccounts":     gin.H{"total": len(body.MailAccounts), "imported": 0, "requiresPassword": len(body.MailAccounts)},
 	})
 }
 
@@ -421,28 +591,38 @@ func entryToEvent(e store.Entry, loc *time.Location) ical.Event {
 	if err != nil {
 		return ev
 	}
+	endDay := day
+	if e.EndDate != nil {
+		if parsed, err := time.Parse(time.DateOnly, *e.EndDate); err == nil {
+			endDay = parsed
+		}
+	}
 	if e.StartTime == nil || *e.StartTime == "" {
 		ev.AllDay = true
 		ev.Start = day
+		ev.End = endDay.AddDate(0, 0, 1)
 	} else {
 		if t, err := time.ParseInLocation("2006-01-02 15:04", e.Date+" "+*e.StartTime, loc); err == nil {
 			ev.Start = t
 		}
 		if e.EndTime != nil {
-			if t, err := time.ParseInLocation("2006-01-02 15:04", e.Date+" "+*e.EndTime, loc); err == nil {
+			if t, err := time.ParseInLocation("2006-01-02 15:04", endDay.Format(time.DateOnly)+" "+*e.EndTime, loc); err == nil {
 				ev.End = t
 			}
 		}
 	}
-	switch e.Recur {
-	case "daily":
-		ev.Recurrence = &ical.RRule{Freq: "DAILY"}
-	case "weekly":
-		ev.Recurrence = &ical.RRule{Freq: "WEEKLY"}
-	case "monthly":
-		ev.Recurrence = &ical.RRule{Freq: "MONTHLY"}
-	case "yearly":
-		ev.Recurrence = &ical.RRule{Freq: "YEARLY"}
+	exportRecur := e.SeriesRole == "" || e.SeriesRole == "none" || e.SeriesRole == "head"
+	if exportRecur {
+		switch e.Recur {
+		case "daily":
+			ev.Recurrence = &ical.RRule{Freq: "DAILY"}
+		case "weekly":
+			ev.Recurrence = &ical.RRule{Freq: "WEEKLY"}
+		case "monthly":
+			ev.Recurrence = &ical.RRule{Freq: "MONTHLY"}
+		case "yearly":
+			ev.Recurrence = &ical.RRule{Freq: "YEARLY"}
+		}
 	}
 	return ev
 }

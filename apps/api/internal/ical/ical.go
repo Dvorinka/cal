@@ -186,6 +186,19 @@ func Expand(events []Event, from, to time.Time) []Event {
 	return out
 }
 
+// InclusiveEnd converts RFC 5545's exclusive end instant into the calendar
+// day the event visibly occupies. Timed events ending exactly at midnight do
+// not occupy the new day; all-day DTEND is already exclusive by date.
+func InclusiveEnd(e Event) time.Time {
+	if !e.End.After(e.Start) {
+		return e.Start
+	}
+	if e.AllDay {
+		return e.End.AddDate(0, 0, -1)
+	}
+	return e.End.Add(-time.Second)
+}
+
 func nextOccurrence(prev time.Time, r *RRule, seed time.Time) time.Time {
 	interval := r.Interval
 	if interval <= 0 {

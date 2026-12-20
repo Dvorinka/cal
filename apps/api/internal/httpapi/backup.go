@@ -1,11 +1,13 @@
 package httpapi
 
 // Nightly JSON backup of every user's data to DATA_DIR/backups/, keeping the
-// last 14 days. Same shape as /api/export so a backup file is a valid restore.
+// last 14 days. Restore-compatible with /api/export, without duplicating upload binaries.
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -47,29 +49,35 @@ func writeBackups(ctx context.Context, s *store.Store, dataDir string) error {
 		return err
 	}
 	day := time.Now().Format("2006-01-02")
+	var backupErrs []error
 	for _, userID := range userIDs {
-		settings, _ := s.Settings(ctx, userID)
-		entries, err := s.ListEntries(ctx, userID, "", "", "")
+		data, err := collectExportData(ctx, s, userID)
 		if err != nil {
+			backupErrs = append(backupErrs, fmt.Errorf("backup user %s collect: %w", userID, err))
 			continue
 		}
-		people, _ := s.ListPeople(ctx, userID)
-		links, _ := s.AllPersonRelations(ctx, userID)
-		timeline, _ := s.AllTimeline(ctx, userID)
 		// File rows are listed for completeness; the binaries already live in
 		// uploads/ and are not duplicated 14× into backups. A JSON-only restore
 		// skips file rows (no binaries in the archive).
-		files, _ := s.ListFiles(ctx, userID)
-		payload, _ := json.MarshalIndent(map[string]any{
-			"userId": userID, "settings": settings, "entries": entries, "exportedAt": time.Now(),
-			"people": people, "personLinks": links, "personTimeline": timeline, "files": files,
+		payload, err := json.MarshalIndent(map[string]any{
+			"userId": userID, "settings": data.Settings, "entries": data.Entries, "exportedAt": time.Now(),
+			"people": data.People, "personLinks": data.PersonLinks, "personTimeline": data.PersonTimeline, "files": data.Files,
+			"shoppingLists": data.ShoppingLists, "shoppingSections": data.ShoppingSections, "shoppingItems": data.ShoppingItems,
+			"boards": data.Boards, "boardColumns": data.BoardColumns, "timeEntries": data.TimeEntries, "mailAccounts": data.MailAccounts,
 		}, "", "  ")
+		if err != nil {
+			backupErrs = append(backupErrs, fmt.Errorf("backup user %s encode: %w", userID, err))
+			continue
+		}
 		path := filepath.Join(dir, "cal-"+userID+"-"+day+".json")
 		if err := os.WriteFile(path, payload, 0o600); err != nil {
-			return err
+			backupErrs = append(backupErrs, fmt.Errorf("backup user %s write: %w", userID, err))
 		}
 	}
-	return pruneBackups(dir)
+	if err := pruneBackups(dir); err != nil {
+		backupErrs = append(backupErrs, fmt.Errorf("prune backups: %w", err))
+	}
+	return errors.Join(backupErrs...)
 }
 
 func pruneBackups(dir string) error {

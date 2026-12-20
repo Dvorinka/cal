@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Entry } from "@cal/api-client";
-import { allTags, groupTasks, linkDomain } from "./entries";
+import { allTags, groupTasks, laterTodayPatch, linkDomain } from "./entries";
 
 function task(partial: Partial<Entry>): Entry {
   return {
@@ -40,6 +40,30 @@ describe("groupTasks", () => {
   it("ignores non-task types", () => {
     const g = groupTasks(entries, today);
     expect(Object.values(g).flat().map((e) => e.id)).not.toContain("n");
+  });
+});
+
+
+describe("laterTodayPatch", () => {
+  const today = "2026-09-10";
+
+  it("schedules an untimed task at the next half hour", () => {
+    const patch = laterTodayPatch(task({}), new Date(2026, 8, 10, 14, 7), today);
+    expect(patch).toEqual({ date: today, startTime: "14:30", endTime: "15:30" });
+  });
+
+  it("preserves the existing duration", () => {
+    const patch = laterTodayPatch(task({ startTime: "09:00", endTime: "09:30" }), new Date(2026, 8, 10, 14, 7), today);
+    expect(patch).toEqual({ date: today, startTime: "14:30", endTime: "15:00" });
+  });
+
+  it("treats an exact half hour as now, not later", () => {
+    const patch = laterTodayPatch(task({}), new Date(2026, 8, 10, 14, 30), today);
+    expect(patch?.startTime).toBe("15:00");
+  });
+
+  it("returns undefined when no half-hour slot remains", () => {
+    expect(laterTodayPatch(task({}), new Date(2026, 8, 10, 23, 31), today)).toBeUndefined();
   });
 });
 

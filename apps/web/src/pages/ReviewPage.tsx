@@ -3,6 +3,7 @@ import { NotebookPen } from "lucide-react";
 import { useEffect, useState } from "react";
 import { PageHeader } from "../components/PageHeader";
 import { addDays, formatDayShort, fromIso, iso, todayIso } from "../lib/date";
+import { moduleOn } from "../lib/modules";
 import { reportErr, usePlanner } from "../stores/planner";
 import { useUi } from "../stores/ui";
 
@@ -26,7 +27,9 @@ export function ReviewPage() {
   const api = usePlanner((state) => state.api);
   const createEntry = usePlanner((state) => state.createEntry);
   const toast = usePlanner((state) => state.toast);
+  const settings = usePlanner((state) => state.settings);
   const openEdit = useUi((state) => state.openEdit);
+  const notesOn = moduleOn(settings, "notes");
   const [review, setReview] = useState<WeekReview | null>(null);
   const today = todayIso();
 
@@ -41,6 +44,7 @@ export function ReviewPage() {
       "",
       `- **${review.tasksDone}** tasks done, **${review.tasksSlipped}** slipped`,
       `- **${review.notesWritten}** notes written`,
+      `- **${review.events}** events and **${review.peopleDates}** people dates in the week`,
       `- Completion streak: **${review.streak}** day${review.streak === 1 ? "" : "s"}`,
       review.busiestDay ? `- Busiest: ${formatDayShort(review.busiestDay)} (${review.busiestCount} done)` : "",
       "",
@@ -63,9 +67,11 @@ export function ReviewPage() {
   return (
     <>
       <PageHeader title="Weekly review" sub={review ? rangeLabel(review.from, review.to) : "Last 7 days"}>
-        <button type="button" className="btn btn-secondary" disabled={!review} onClick={() => void saveAsNote()}>
-          <NotebookPen size={14} /> Save as note
-        </button>
+        {notesOn && (
+          <button type="button" className="btn btn-secondary" disabled={!review} onClick={() => void saveAsNote()}>
+            <NotebookPen size={14} /> Save as note
+          </button>
+        )}
       </PageHeader>
       <div className="page-scroll review-page" data-testid="review-page">
         {!review && <p className="panel-empty">Loading the last 7 days…</p>}
@@ -75,6 +81,8 @@ export function ReviewPage() {
               <div className="review-stat"><b>{review.tasksDone}</b><span>done</span></div>
               <div className="review-stat"><b>{review.tasksSlipped}</b><span>slipped</span></div>
               <div className="review-stat"><b>{review.notesWritten}</b><span>notes</span></div>
+              <div className="review-stat"><b>{review.events}</b><span>events</span></div>
+              <div className="review-stat"><b>{review.peopleDates}</b><span>people dates</span></div>
               <div className="review-stat"><b>{review.streak}</b><span>day streak</span></div>
             </div>
             <section className="panel">

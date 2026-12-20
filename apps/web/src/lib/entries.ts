@@ -1,5 +1,5 @@
-import type { Entry } from "@cal/api-client";
-import { timeToMinutes } from "./date";
+import type { Entry, EntryPatch } from "@cal/api-client";
+import { minutesToTime, timeToMinutes } from "./date";
 
 export interface TaskGroups {
   overdue: Entry[];
@@ -25,6 +25,20 @@ export function groupTasks(entries: Entry[], today: string): TaskGroups {
   groups.upcoming.sort((a, b) => a.date.localeCompare(b.date) || byStart(a, b));
   groups.done.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
   return groups;
+}
+
+
+/** Patch for moving an entry onto the next half-hour slot today. */
+export function laterTodayPatch(entry: Entry, now: Date, today: string): EntryPatch | undefined {
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const start = Math.floor((nowMinutes + 30) / 30) * 30;
+  if (start >= 24 * 60) return undefined;
+  const oldStart = timeToMinutes(entry.startTime);
+  const oldEnd = timeToMinutes(entry.endTime);
+  const duration = oldStart !== undefined && oldEnd !== undefined && oldEnd > oldStart ? oldEnd - oldStart : 60;
+  const end = Math.min(1439, start + duration);
+  if (end <= start) return undefined;
+  return { date: today, startTime: minutesToTime(start), endTime: minutesToTime(end) };
 }
 
 /** All tags across entries, ordered by frequency then name. */

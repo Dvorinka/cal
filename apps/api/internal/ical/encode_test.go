@@ -40,3 +40,24 @@ func TestEncodeAllDay(t *testing.T) {
 		t.Errorf("all-day dtend should default to +1d:\n%s", out)
 	}
 }
+
+func TestInclusiveEnd(t *testing.T) {
+	start := time.Date(2026, 11, 20, 22, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name string
+		ev   Event
+		want string
+	}{
+		{name: "all day exclusive end", ev: Event{AllDay: true, Start: start, End: time.Date(2026, 11, 23, 0, 0, 0, 0, time.UTC)}, want: "2026-11-22"},
+		{name: "timed midnight end stays prior day", ev: Event{Start: start, End: time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC)}, want: "2026-11-20"},
+		{name: "timed overnight end", ev: Event{Start: start, End: time.Date(2026, 11, 21, 2, 0, 0, 0, time.UTC)}, want: "2026-11-21"},
+		{name: "missing end is start day", ev: Event{Start: start}, want: "2026-11-20"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := InclusiveEnd(tc.ev).Format(time.DateOnly); got != tc.want {
+				t.Fatalf("InclusiveEnd() = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}

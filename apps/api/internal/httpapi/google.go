@@ -274,7 +274,7 @@ func fetchGoogleICS(ctx context.Context, access, calendarID string) (string, err
 			}
 			ev.AllDay = true
 			ev.Start = start
-			ev.End = end.Add(-time.Second)
+			ev.End = end
 		} else {
 			start, err := time.Parse(time.RFC3339, it.Start.DateTime)
 			if err != nil {

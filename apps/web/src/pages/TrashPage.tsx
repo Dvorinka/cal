@@ -5,12 +5,14 @@ import { RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { PageHeader } from "../components/PageHeader";
 import { formatDayShort } from "../lib/date";
+import { moduleForEntryType, moduleOn } from "../lib/modules";
 import { reportErr, usePlanner } from "../stores/planner";
 
 const TYPE_LABEL: Record<string, string> = { task: "Task", event: "Event", note: "Note", link: "Link" };
 
 export function TrashPage() {
   const api = usePlanner((s) => s.api);
+  const settings = usePlanner((s) => s.settings);
   const loadEntries = usePlanner((s) => s.loadEntries);
   const toast = usePlanner((s) => s.toast);
   const [items, setItems] = useState<Entry[]>([]);
@@ -19,20 +21,31 @@ export function TrashPage() {
   const load = () => void api.trash().then(setItems).catch(reportErr("Could not load trash")).finally(() => setLoaded(true));
   useEffect(load, [api]);
 
+  const visibleItems = items.filter((entry) => {
+    const module = moduleForEntryType(entry.type);
+    return !module || moduleOn(settings, module);
+  });
+  const hiddenByModule = items.length - visibleItems.length;
+  const sub = `${visibleItems.length} deleted item${visibleItems.length === 1 ? "" : "s"}${hiddenByModule ? ` - ${hiddenByModule} hidden by module settings` : ""}`;
+
   return (
     <>
-      <PageHeader title="Trash" sub={`${items.length} deleted item${items.length === 1 ? "" : "s"}`} />
+      <PageHeader title="Trash" sub={sub} />
       <div className="page-scroll">
         {!loaded ? (
           <p className="panel-empty">Loading…</p>
-        ) : items.length === 0 ? (
+        ) : visibleItems.length === 0 ? (
           <div className="empty-hint">
-            <strong>Nothing in trash</strong>
-            <span>Deleted entries land here. Restore them, or purge them for good.</span>
+            <strong>{hiddenByModule ? "Nothing visible in trash" : "Nothing in trash"}</strong>
+            <span>
+              {hiddenByModule
+                ? "Enable the matching module in Settings to restore or purge hidden entries."
+                : "Deleted entries land here. Restore them, or purge them for good."}
+            </span>
           </div>
         ) : (
           <ul className="trash-list">
-            {items.map((e) => (
+            {visibleItems.map((e) => (
               <li key={e.id} className="trash-row">
                 <span className="trash-type">{TYPE_LABEL[e.type] ?? e.type}</span>
                 <span className="trash-title">{e.title || "Untitled"}</span>

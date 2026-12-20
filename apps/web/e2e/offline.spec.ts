@@ -11,7 +11,7 @@ test.describe("offline queue", () => {
 
     await context.setOffline(true);
     await page.getByRole("button", { name: "New entry" }).click();
-    await page.getByPlaceholder("Task").fill("offline-task");
+    await page.getByLabel("Title").fill("offline-task");
     await page.getByRole("button", { name: "Create" }).click();
     await expect(page.getByText("offline-task").first()).toBeVisible();
     await expect(page.getByText(/pending|offline/i).first()).toBeVisible();

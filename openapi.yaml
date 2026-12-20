@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: Cal API
   version: 0.2.0
-  description: Self-hosted minimal planner — entries, settings, holidays, cookie-session auth.
+  description: Self-hosted personal calendar - entries, settings, holidays, sync, and temporary legacy endpoints during migration.
 servers:
   - url: http://localhost:8080/api
 paths:
@@ -563,6 +563,26 @@ paths:
       responses:
         "204":
           description: Deleted
+  /entries/{id}/skip:
+    post:
+      description: Skip one active recurring-task occurrence. The occurrence moves to trash as a detached one-off and the next series occurrence is materialized atomically.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "201":
+          description: Next active series occurrence
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Entry"
+        "400":
+          description: Entry is completed or not an active recurring occurrence
+        "404":
+          description: Not found
   /settings:
     get:
       responses:
@@ -860,7 +880,7 @@ paths:
       parameters:
         - name: dry
           in: query
-          schema: { type: string, enum: ["1"] }
+          schema: {type: string, enum: ["1"]}
           description: Preview only — returns the dry-run report, writes nothing
       requestBody:
         required: true
@@ -889,13 +909,43 @@ paths:
                   type: array
                   items:
                     $ref: "#/components/schemas/File"
+                shoppingLists:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/ShoppingList"
+                shoppingSections:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/ShoppingSection"
+                shoppingItems:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/ShoppingItem"
+                boards:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/BoardExport"
+                boardColumns:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/BoardColumn"
+                timeEntries:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/TimeEntry"
+                mailAccounts:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/MailAccount"
           application/zip:
             schema:
               type: string
               format: binary
       responses:
         "200":
-          description: Counts of restored entries, people, links, timeline items, files (+ filesSkipped for manifest rows without binaries). With `?dry=1` returns `{dryRun: true, entries|people|links|timeline|files: {total, new, existing, invalid|orphaned|noBinary}}`.
+          description: "Counts of restored entries, people, links, timeline items, files (+ filesSkipped for manifest rows without binaries), shopping collections, boards, board columns, and time entries. Mail accounts are metadata-only: passwords are never exported or restored, and mailAccountsRequirePassword reports how many need manual re-entry. With `?dry=1` returns per-collection totals plus new/existing/invalid/orphaned/noBinary counts as applicable."
+        "400":
+          description: Not a Cal export, or an id that would be persisted is not a valid UUID
   /sessions:
     get:
       summary: List active sessions
@@ -932,7 +982,7 @@ paths:
           description: Revision not found
   /review/week:
     get:
-      summary: Weekly digest — done/slipped/notes/streak/busiest
+      summary: Weekly digest — done/slipped/notes/events/people dates/streak/busiest
       responses:
         "200":
           description: WeekReview
@@ -994,16 +1044,13 @@ paths:
         "502":
           description: Instance unreachable or bad response
   /files:
-    post:
-      summary: Upload an attachment (≤20 MB, multipart 'file')
-      responses:
-        "200":
-          description: "{url, name, markdown} — markdown is a ![alt](url) snippet"
-  /files:
     get:
       summary: List uploaded files
     post:
       summary: Upload a file (multipart, 20 MB, quota-enforced; optional personId attaches to a person)
+      responses:
+        "200":
+          description: "{url, name, markdown} - markdown is a ![alt](url) snippet"
   /files/{id}:
     delete:
       summary: Delete a file
@@ -1059,7 +1106,7 @@ paths:
       summary: Timesheet export ?format=csv|json
   /dashboard:
     get:
-      summary: Today widgets — counts, deadlines, weekly activity, merged feed, timer
+      summary: Today widgets — counts, overdue count, deadlines, weekly activity, merged feed, timer
       parameters:
         - name: workspace
           in: query
@@ -1078,14 +1125,10 @@ paths:
   /people:
     get:
       summary: >-
-        Personal relationship records — names, relations, birthdays, named
-        dates, contact fields, tags, custom fields, links, favorites
+        Personal relationship records — names, relations, birthdays, named dates, contact fields, tags, custom fields, links, favorites
     post:
       summary: >-
-        Create person {name, relation?, nickname?, birthday?, birthdayRemind?,
-        dates? [{label,date,remindDays?}], notes?, color?, workspaceId?,
-        phone?, email?, address?, giftIdeas?, interests?, isFavorite?,
-        fields? [{key,value}], links? [{platform,url}], tags?}
+        Create person {name, relation?, nickname?, birthday?, birthdayRemind?, dates? [{label,date,remindDays?}], notes?, color?, workspaceId?, phone?, email?, address?, giftIdeas?, interests?, isFavorite?, fields? [{key,value}], links? [{platform,url}], tags?}
       responses:
         "400":
           description: Invalid person (missing name, bad date, unknown workspace)
@@ -1134,9 +1177,7 @@ paths:
       summary: Links touching this person (both directions, names resolved)
     post:
       summary: >-
-        Link to another person {toId, kind} — kind in
-        parent|child|sibling|partner|friend|coworker|mentor; edge reads
-        "to is from's kind"
+        Link to another person {toId, kind} — kind in parent|child|sibling|partner|friend|coworker|mentor; edge reads "to is from's kind"
       responses:
         "409":
           description: Link already exists
@@ -1177,8 +1218,7 @@ paths:
   /auth/forgot:
     post:
       summary: >-
-        Password reset request {email} — always 204; mails a one-hour
-        single-use link via the user's configured SMTP account
+        Password reset request {email} — always 204; mails a one-hour single-use link via the user's configured SMTP account
   /auth/reset:
     post:
       summary: Consume a reset token {token, password} — revokes all sessions
@@ -1201,9 +1241,7 @@ paths:
       summary: Mail accounts (no passwords)
     post:
       summary: >-
-        Connect an IMAP/SMTP account — {name?, email, imapHost, imapPort?,
-        smtpHost, smtpPort?, username?, password, insecure?}. Password stored
-        AES-256-GCM; `insecure` skips TLS verification (self-hosted mail).
+        Connect an IMAP/SMTP account — {name?, email, imapHost, imapPort?, smtpHost, smtpPort?, username?, password, insecure?}. Password stored AES-256-GCM; `insecure` skips TLS verification (self-hosted mail).
   /mail/accounts/{id}:
     delete:
       summary: Remove a mail account
@@ -1395,6 +1433,17 @@ paths:
       responses:
         "204":
           description: Subscription removed
+  /legacy/report:
+    get:
+      summary: Count-only inventory of optional and legacy module data
+      description: Reports row counts and connection presence for migration planning. It never returns record contents. Mail account counts are metadata only; passwords are not exposed.
+      responses:
+        "200":
+          description: Legacy data inventory
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LegacyDataReport"
   /export:
     get:
       summary: Download all user data (JSON manifest, or zip with upload binaries)
@@ -1407,7 +1456,7 @@ paths:
           description: "zip returns application/zip: cal-export.json manifest + files/<name> binaries"
       responses:
         "200":
-          description: Full export (user, settings, entries, people + personLinks + personTimeline + files)
+          description: Full export (user, settings, entries, people, files, shopping, boards, time entries, and mail account metadata; mail passwords are never included)
           content:
             application/json:
               schema:
@@ -1440,6 +1489,34 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/File"
+                  shoppingLists:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ShoppingList"
+                  shoppingSections:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ShoppingSection"
+                  shoppingItems:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ShoppingItem"
+                  boards:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/BoardExport"
+                  boardColumns:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/BoardColumn"
+                  timeEntries:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/TimeEntry"
+                  mailAccounts:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/MailAccount"
             application/zip:
               schema:
                 type: string
@@ -1565,6 +1642,130 @@ components:
         checkedAt:
           type: string
           format: date-time
+    BoardExport:
+      type: object
+      required: [id, name, color, description, shareEdit, createdAt]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        color:
+          type: string
+        description:
+          type: string
+        targetDate:
+          type: string
+          format: date
+        shareToken:
+          type: string
+          description: Public share token when sharing is enabled. Exports are sensitive bearer data.
+        shareEdit:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+    BoardColumn:
+      type: object
+      required: [id, boardId, name, position]
+      properties:
+        id:
+          type: string
+        boardId:
+          type: string
+        name:
+          type: string
+        position:
+          type: integer
+        wipLimit:
+          type: integer
+    TimeEntry:
+      type: object
+      required: [id, title, startAt, note, billable, tags]
+      properties:
+        id:
+          type: string
+        entryId:
+          type: string
+        title:
+          type: string
+        startAt:
+          type: string
+          format: date-time
+        endAt:
+          type: string
+          format: date-time
+        note:
+          type: string
+        planned:
+          type: integer
+        billable:
+          type: boolean
+        rate:
+          type: number
+        projectId:
+          type: string
+        project:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+    MailAccount:
+      type: object
+      required: [id, name, email, imapHost, imapPort, smtpHost, smtpPort, username, createdAt]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+        imapHost:
+          type: string
+        imapPort:
+          type: integer
+        smtpHost:
+          type: string
+        smtpPort:
+          type: integer
+        username:
+          type: string
+        insecure:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+      description: Account metadata only. Passwords and encrypted password ciphertext are never exported.
+    LegacyDataReport:
+      type: object
+      required: [links, files, boards, boardColumns, timeEntries, runningTimeEntries, mailAccounts, shoppingLists, shoppingItems, tags, githubConnected, hasLegacyData]
+      properties:
+        links:
+          type: integer
+        files:
+          type: integer
+        boards:
+          type: integer
+        boardColumns:
+          type: integer
+        timeEntries:
+          type: integer
+        runningTimeEntries:
+          type: integer
+        mailAccounts:
+          type: integer
+        shoppingLists:
+          type: integer
+        shoppingItems:
+          type: integer
+        tags:
+          type: integer
+          description: Distinct tag names across entries, files, time entries, and people
+        githubConnected:
+          type: boolean
+        hasLegacyData:
+          type: boolean
     Entry:
       type: object
       required: [id, title, type, date, completed, color, tags, recur, createdAt]
@@ -1589,7 +1790,7 @@ components:
         endTime:
           type: string
           pattern: '^([01]\d|2[0-3]):[0-5]\d$'
-          description: Must be after startTime when both are set
+          description: Must be after startTime for same-day entries; timed multi-day events may end earlier on endDate
         completed:
           type: boolean
         color:
@@ -1600,12 +1801,22 @@ components:
             type: string
         recur:
           enum: [none, daily, weekly, monthly, yearly]
+        seriesId:
+          type: string
+          description: Materialized recurring-task series id; absent outside a series
+        seriesRole:
+          enum: [none, head, member, detached]
+          description: head drives future occurrences; member is completed history; detached is a one-off exception
         remind:
           type: integer
           description: Minutes before startTime to fire a reminder; absent = none
         createdAt:
           type: string
           format: date-time
+        endDate:
+          type: string
+          format: date
+          description: Inclusive final day for multi-day events; absent means date
     EntryInput:
       type: object
       required: [title, type, date]
@@ -1639,6 +1850,10 @@ components:
         remind:
           type: integer
           nullable: true
+        endDate:
+          type: string
+          format: date
+          description: Inclusive final day; events only, empty or same as date means single-day
     EntryPatch:
       type: object
       properties:
@@ -1667,9 +1882,16 @@ components:
             type: string
         recur:
           enum: [none, daily, weekly, monthly, yearly]
+        recurScope:
+          enum: [series, occurrence]
+          description: Recurring tasks only. series (default) reshapes future occurrences; occurrence detaches this instance as a one-off while the series continues from its prior schedule
         remind:
           type: integer
           nullable: true
+        endDate:
+          type: string
+          format: date
+          description: Inclusive final day; empty clears the multi-day span
     Settings:
       type: object
       required: [country, showHolidays, theme, weekStart]
@@ -1693,9 +1915,17 @@ components:
         defaultView:
           enum: [month, week, day]
           description: Calendar view fresh devices open on (default month)
+        calendarDensity:
+          enum: [standard, comfortable, compact]
+          description: Event density in month/week/day calendar views (default standard)
+        modules:
+          type: object
+          additionalProperties:
+            type: boolean
+          description: Explicit feature-module overrides. Absent keys use the client's product-scope defaults.
         invidiousUrl:
           type: string
-          description: Base URL of the user's Invidious instance for YouTube search (empty = off)
+          description: Legacy base URL of the user's Invidious instance for YouTube search (empty = off)
     File:
       type: object
       required: [id, name, origName, size, mime]
@@ -1788,6 +2018,10 @@ components:
           type: string
         details:
           type: string
+        endDate:
+          type: string
+          format: date
+          description: Inclusive final day for multi-day external events; absent means date
     Holiday:
       type: object
       required: [id, name, date, country]

@@ -85,7 +85,8 @@ interface PlannerState {
   /** undefined/"" = all spaces, "none" = Personal only, uuid = that space. */
   setWorkspace: (workspace: string) => Promise<void>;
   createEntry: (input: EntryInput) => Promise<Entry | undefined>;
-  updateEntry: (id: string, patch: EntryPatch) => Promise<void>;
+  updateEntry: (id: string, patch: EntryPatch) => Promise<boolean>;
+  skipEntry: (id: string) => Promise<boolean>;
   deleteEntry: (id: string) => Promise<void>;
   loadHolidays: (country: string, year: number) => Promise<void>;
   loadCountries: () => Promise<void>;
@@ -320,6 +321,7 @@ export const usePlanner = create<PlannerState>((set, get) => ({
         type: input.type ?? "task",
         linkUrl: input.linkUrl,
         date: input.date,
+        endDate: input.endDate || undefined,
         startTime: input.startTime || undefined,
         endTime: input.endTime || undefined,
         completed: false,
@@ -338,7 +340,7 @@ export const usePlanner = create<PlannerState>((set, get) => ({
     }
   },
 
-  async updateEntry(id, patch) {
+  async updateEntry(id, patch): Promise<boolean> {
     const before = get().entries;
     const optimistic = before.map((entry) =>
       entry.id === id ? { ...entry, ...patch, remind: patch.remind === null ? undefined : (patch.remind ?? entry.remind) } : entry,
@@ -347,8 +349,8 @@ export const usePlanner = create<PlannerState>((set, get) => ({
     cacheEntries(optimistic);
     try {
       const updated = await get().api.updateEntry(id, patch);
-      // Completing a recurring task spawns the next occurrence server-side; refetch.
-      if (patch.completed && updated.type === "task" && updated.recur !== "none") {
+      // Completion and occurrence detachment materialize another row server-side; refetch.
+      if ((patch.completed && updated.type === "task" && updated.recur !== "none") || patch.recurScope === "occurrence") {
         const fresh = await get().api.entries({});
         const merged = new Map(fresh.map((entry) => [entry.id, entry]));
         for (const entry of get().entries) if (!merged.has(entry.id)) merged.set(entry.id, entry);
@@ -366,11 +368,39 @@ export const usePlanner = create<PlannerState>((set, get) => ({
         enqueue({ kind: "update", id, patch });
         set({ offline: true, pendingOps: readQueue().length });
         get().toast("Saved offline — will sync when back");
-        return;
+        return true;
       }
       set({ entries: before });
       cacheEntries(before);
       get().toast(error instanceof Error ? error.message : "Failed to save entry");
+      return false;
+    }
+    return true;
+  },
+
+  async skipEntry(id) {
+    // Skip is one atomic server operation, so it can be replayed safely after
+    // offline use. The next occurrence is unknown locally until that replay.
+    const snapshot = get().entries;
+    const optimistic = snapshot.filter((entry) => entry.id !== id);
+    try {
+      const next = await get().api.skipEntry(id);
+      const withoutSkipped = get().entries.filter((entry) => entry.id !== id);
+      const entries = withoutSkipped.some((entry) => entry.id === next.id) ? withoutSkipped : [...withoutSkipped, next];
+      cacheEntries(entries);
+      set({ entries, offline: false });
+      get().toast("Occurrence skipped - series continues");
+      return true;
+    } catch (error) {
+      if (isOfflineError(error)) {
+        enqueue({ kind: "skip", id });
+        set({ entries: optimistic, offline: true, pendingOps: readQueue().length });
+        cacheEntries(optimistic);
+        get().toast("Skip saved offline - will sync when back");
+        return true;
+      }
+      get().toast(error instanceof Error ? error.message : "Could not skip occurrence");
+      return false;
     }
   },
 
@@ -427,6 +457,8 @@ export const usePlanner = create<PlannerState>((set, get) => ({
           idMap.set(op.id, entry.id);
         } else if (op.kind === "update") {
           if (!id.startsWith("tmp-")) await get().api.updateEntry(id, op.patch);
+        } else if (op.kind === "skip") {
+          if (!id.startsWith("tmp-")) await get().api.skipEntry(id);
         } else if (op.kind === "delete") {
           if (!id.startsWith("tmp-")) await get().api.deleteEntry(id);
         }
@@ -612,6 +644,11 @@ export const usePlanner = create<PlannerState>((set, get) => ({
       await get().loadEntries({});
       const parts = [`${out.restored} entr${out.restored === 1 ? "y" : "ies"}`];
       if (out.files > 0) parts.push(`${out.files} file${out.files === 1 ? "" : "s"}`);
+      if ((out.boards ?? 0) > 0) parts.push(`${out.boards} board${out.boards === 1 ? "" : "s"}`);
+      if ((out.timeEntries ?? 0) > 0) parts.push(`${out.timeEntries} time entr${out.timeEntries === 1 ? "y" : "ies"}`);
+      if ((out.mailAccountsRequirePassword ?? 0) > 0) {
+        parts.push(`${out.mailAccountsRequirePassword} mail account${out.mailAccountsRequirePassword === 1 ? "" : "s"} exported as metadata only`);
+      }
       if (out.filesSkipped > 0) parts.push(`${out.filesSkipped} file${out.filesSkipped === 1 ? "" : "s"} skipped (no binary in archive)`);
       get().toast(`Restored ${parts.join(", ")}`);
     } catch (error) {

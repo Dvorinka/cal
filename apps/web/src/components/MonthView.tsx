@@ -1,6 +1,8 @@
-import type { Entry, FeedEvent, Holiday } from "@cal/api-client";
+import type { CalendarDensity, Entry, FeedEvent, Holiday } from "@cal/api-client";
 import { Plus, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { monthVisibleCount } from "../lib/density";
+import { datesInSpan, isMultiDay, spanPosition } from "../lib/multiday";
 import { draggedEntryId, dropTargetProps } from "../lib/dnd";
 import { formatDayTitle, formatTime, iso, monthMatrix, timeToMinutes, todayIso, weekdayNames, type WeekStartPref } from "../lib/date";
 import type { PersonOccurrence } from "../lib/people";
@@ -15,33 +17,56 @@ interface Props {
   holidays: Holiday[];
   personDates?: PersonOccurrence[];
   weekStart: WeekStartPref;
+  density?: CalendarDensity;
   onMoveEntry: (id: string, date: string) => void;
 }
 
-const MAX_VISIBLE = 4;
+function feedTimeLabel(event: FeedEvent, date: string): string | undefined {
+  const position = spanPosition(event, date);
+  const time = position === "middle" ? undefined : position === "end" ? (event.endTime ?? event.startTime) : event.startTime;
+  return time ? formatTime(time) : undefined;
+}
 
-export function MonthView({ anchor, entries, feedEvents, holidays, personDates = [], weekStart, onMoveEntry }: Props) {
+export function MonthView({ anchor, entries, feedEvents, holidays, personDates = [], weekStart, density, onMoveEntry }: Props) {
   const selectDate = useUi((state) => state.selectDate);
   const selectedDate = useUi((state) => state.selectedDate);
   const openCreate = useUi((state) => state.openCreate);
   const [dayModal, setDayModal] = useState<string | null>(null);
+  const [compact, setCompact] = useState(false);
   const today = todayIso();
+
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 560px)");
+    const apply = () => setCompact(media.matches);
+    apply();
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, []);
 
   const days = useMemo(() => monthMatrix(anchor, weekStart), [anchor, weekStart]);
   const names = useMemo(() => weekdayNames(weekStart), [weekStart]);
 
   const byDate = useMemo(() => {
     const map = new Map<string, Entry[]>();
+    const first = iso(days[0]);
+    const last = iso(days[days.length - 1]);
     for (const entry of entries) {
-      const list = map.get(entry.date) ?? [];
-      list.push(entry);
-      map.set(entry.date, list);
+      for (const date of datesInSpan(entry, first, last)) {
+        const list = map.get(date) ?? [];
+        list.push(entry);
+        map.set(date, list);
+      }
     }
     for (const list of map.values()) {
-      list.sort((a, b) => (timeToMinutes(a.startTime) ?? 9999) - (timeToMinutes(b.startTime) ?? 9999) || a.createdAt.localeCompare(b.createdAt));
+      list.sort((a, b) =>
+        Number(isMultiDay(b)) - Number(isMultiDay(a)) ||
+        (timeToMinutes(a.startTime) ?? 9999) - (timeToMinutes(b.startTime) ?? 9999) ||
+        a.date.localeCompare(b.date) ||
+        a.createdAt.localeCompare(b.createdAt)
+      );
     }
     return map;
-  }, [entries]);
+  }, [entries, days]);
 
   const holidayByDate = useMemo(() => {
     const map = new Map<string, string>();
@@ -51,16 +76,24 @@ export function MonthView({ anchor, entries, feedEvents, holidays, personDates =
 
   const feedByDate = useMemo(() => {
     const map = new Map<string, FeedEvent[]>();
+    const first = iso(days[0]);
+    const last = iso(days[days.length - 1]);
     for (const event of feedEvents) {
-      const list = map.get(event.date) ?? [];
-      list.push(event);
-      map.set(event.date, list);
+      for (const date of datesInSpan(event, first, last)) {
+        const list = map.get(date) ?? [];
+        list.push(event);
+        map.set(date, list);
+      }
     }
     for (const list of map.values()) {
-      list.sort((a, b) => (timeToMinutes(a.startTime) ?? 9999) - (timeToMinutes(b.startTime) ?? 9999));
+      list.sort((a, b) =>
+        Number(isMultiDay(b)) - Number(isMultiDay(a)) ||
+        (timeToMinutes(a.startTime) ?? 9999) - (timeToMinutes(b.startTime) ?? 9999) ||
+        a.date.localeCompare(b.date)
+      );
     }
     return map;
-  }, [feedEvents]);
+  }, [feedEvents, days]);
 
   const personByDate = useMemo(() => {
     const map = new Map<string, PersonOccurrence[]>();
@@ -72,10 +105,16 @@ export function MonthView({ anchor, entries, feedEvents, holidays, personDates =
     return map;
   }, [personDates]);
 
+  function chooseDay(date: string) {
+    selectDate(date);
+    if (window.matchMedia("(max-width: 560px)").matches) setDayModal(date);
+  }
+
   const modalDate = dayModal;
   const modalEntries = modalDate ? byDate.get(modalDate) ?? [] : [];
   const modalFeeds = modalDate ? feedByDate.get(modalDate) ?? [] : [];
   const modalPeople = modalDate ? personByDate.get(modalDate) ?? [] : [];
+  const modalHoliday = modalDate ? holidayByDate.get(modalDate) : undefined;
 
   return (
     <div className="month-wrap">
@@ -91,21 +130,16 @@ export function MonthView({ anchor, entries, feedEvents, holidays, personDates =
           const dayFeeds = feedByDate.get(date) ?? [];
           const dayPeople = personByDate.get(date) ?? [];
           const isOutside = day.getMonth() !== anchor.getMonth();
-          const visible = dayEntries.slice(0, MAX_VISIBLE);
-          const visibleFeeds = dayFeeds.slice(0, Math.max(0, MAX_VISIBLE - visible.length));
-          const visiblePeople = dayPeople.slice(0, Math.max(0, MAX_VISIBLE - visible.length - visibleFeeds.length));
+          const maxVisible = monthVisibleCount(density, compact);
+          const visible = dayEntries.slice(0, maxVisible);
+          const visibleFeeds = dayFeeds.slice(0, Math.max(0, maxVisible - visible.length));
+          const visiblePeople = dayPeople.slice(0, Math.max(0, maxVisible - visible.length - visibleFeeds.length));
           const hidden = dayEntries.length + dayFeeds.length + dayPeople.length - visible.length - visibleFeeds.length - visiblePeople.length;
           return (
             <div
               key={date}
               className={`day-cell ${date === today ? "today" : ""} ${date === selectedDate ? "selected" : ""} ${isOutside ? "outside" : ""}`}
-              role="button"
-              tabIndex={0}
-              aria-label={date}
-              onClick={() => selectDate(date)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") openCreate(date);
-              }}
+              onClick={() => chooseDay(date)}
               onDoubleClick={() => openCreate(date)}
               {...dropTargetProps((event) => {
                 const id = draggedEntryId(event);
@@ -113,7 +147,18 @@ export function MonthView({ anchor, entries, feedEvents, holidays, personDates =
               })}
             >
               <div className="day-head">
-                <span className="day-num">{day.getDate()}</span>
+                <button
+                  type="button"
+                  className="day-num day-select"
+                  aria-label={`Select ${date}`}
+                  aria-pressed={date === selectedDate}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    chooseDay(date);
+                  }}
+                >
+                  {day.getDate()}
+                </button>
                 {holidayByDate.has(date) && <span className="holiday-label">{holidayByDate.get(date)}</span>}
                 <button
                   type="button"
@@ -128,15 +173,15 @@ export function MonthView({ anchor, entries, feedEvents, holidays, personDates =
                 </button>
               </div>
               {visible.map((entry) => (
-                <EntryChip key={entry.id} entry={entry} />
+                <EntryChip key={entry.id} entry={entry} spanPosition={spanPosition(entry, date)} />
               ))}
               {visibleFeeds.map((event) => (
                 <div
                   key={event.id}
-                  className={`feed-chip color-${event.color}`}
+                  className={`feed-chip color-${event.color} span-${spanPosition(event, date)}`}
                   title={`${event.title} — ${event.feedName}${event.location ? ` · ${event.location}` : ""}`}
                 >
-                  {event.startTime && <span className="time">{formatTime(event.startTime)}</span>}
+                  {feedTimeLabel(event, date) && <span className="time">{feedTimeLabel(event, date)}</span>}
                   <span className="title">{event.title}</span>
                 </div>
               ))}
@@ -147,13 +192,14 @@ export function MonthView({ anchor, entries, feedEvents, holidays, personDates =
                 <button
                   type="button"
                   className="more-link"
+                  aria-label={`${hidden} more entries`}
                   onClick={(event) => {
                     event.stopPropagation();
                     selectDate(date);
                     setDayModal(date);
                   }}
                 >
-                  {`+${hidden} more`}
+                  <span aria-hidden="true">+{hidden}<span className="more-label"> more</span></span>
                 </button>
               )}
             </div>
@@ -179,17 +225,18 @@ export function MonthView({ anchor, entries, feedEvents, holidays, personDates =
                 <X size={15} />
               </button>
             </div>
+            {modalHoliday && <p className="day-modal-holiday">{modalHoliday}</p>}
             <div className="day-modal-list">
               {modalEntries.map((entry) => (
-                <EntryChip key={entry.id} entry={entry} />
+                <EntryChip key={entry.id} entry={entry} spanPosition={modalDate ? spanPosition(entry, modalDate) : "single"} />
               ))}
               {modalFeeds.map((event) => (
                 <div
                   key={event.id}
-                  className={`feed-chip color-${event.color}`}
+                  className={`feed-chip color-${event.color} span-${modalDate ? spanPosition(event, modalDate) : "single"}`}
                   title={`${event.title} — ${event.feedName}${event.location ? ` · ${event.location}` : ""}`}
                 >
-                  {event.startTime && <span className="time">{formatTime(event.startTime)}</span>}
+                  {modalDate && feedTimeLabel(event, modalDate) && <span className="time">{feedTimeLabel(event, modalDate)}</span>}
                   <span className="title">{event.title}</span>
                 </div>
               ))}

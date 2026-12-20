@@ -2,7 +2,10 @@ export type EntryType = "task" | "note" | "link" | "event";
 export type Theme = "light" | "dark" | "system";
 export type WeekStart = "monday" | "sunday";
 export type Recur = "none" | "daily" | "weekly" | "monthly" | "yearly";
+export type SeriesRole = "none" | "head" | "member" | "detached";
+export type RecurScope = "series" | "occurrence";
 export type Accent = "green" | "blue" | "violet" | "amber" | "rose";
+export type CalendarDensity = "standard" | "comfortable" | "compact";
 
 export interface User {
   id: string;
@@ -89,6 +92,8 @@ export interface Entry {
   type: EntryType;
   linkUrl?: string;
   date: string;
+  /** Inclusive final day for multi-day events; absent means date. */
+  endDate?: string;
   /** HH:MM 24h; absent means all-day / untimed */
   startTime?: string;
   endTime?: string;
@@ -107,6 +112,10 @@ export interface Entry {
   position?: number;
   tags: string[];
   recur: Recur;
+  /** Materialized recurring-task series id; absent outside a series. */
+  seriesId?: string;
+  /** head drives future occurrences; member is history; detached is a one-off exception. */
+  seriesRole?: SeriesRole;
   /** Minutes before startTime to fire a reminder; absent = none. */
   remind?: number;
   accountId?: string;
@@ -121,6 +130,7 @@ export interface EntryInput {
   type: EntryType;
   linkUrl?: string;
   date: string;
+  endDate?: string;
   startTime?: string;
   endTime?: string;
   color?: string;
@@ -134,7 +144,7 @@ export interface EntryInput {
   blockedBy?: string;
 }
 
-export type EntryPatch = Partial<EntryInput & { completed: boolean; pinned: boolean; watched: boolean }>;
+export type EntryPatch = Partial<EntryInput & { completed: boolean; pinned: boolean; watched: boolean; recurScope: RecurScope }>;
 
 export interface Revision {
   id: string;
@@ -143,6 +153,7 @@ export interface Revision {
   content: string;
   type: EntryType;
   date: string;
+  endDate?: string;
   startTime?: string;
   endTime?: string;
   completed: boolean;
@@ -167,10 +178,12 @@ export interface Settings {
   githubToken?: string;
   widgetToken: string;
   apiToken: string;
-  /** Feature modules on/off; absent key = enabled. */
+  /** Feature modules on/off. Explicit values win; absent keys use product-scope defaults in the web app. */
   modules?: Record<string, boolean>;
   /** Calendar view fresh devices open on; per-device last-used view still wins. */
   defaultView?: "month" | "week" | "day";
+  /** Event density in month/week/day calendar views. */
+  calendarDensity?: CalendarDensity;
   /** Active workspace id; undefined/"none"/"" semantics handled client-side. */
   activeWorkspace?: string;
   /** Default two-letter country for nameday lookups in the person editor. */
@@ -198,6 +211,8 @@ export interface WeekReview {
   tasksDone: number;
   tasksSlipped: number;
   notesWritten: number;
+  events: number;
+  peopleDates: number;
   streak: number;
   busiestDay: string;
   busiestCount: number;
@@ -208,6 +223,7 @@ export interface Habit {
   id: string;
   title: string;
   recur: string;
+  seriesId?: string;
   streak: number;
   lastDone?: string;
 }
@@ -219,6 +235,29 @@ export interface RestorePreview {
   links: { total: number; new: number; existing: number; orphaned: number };
   timeline: { total: number; new: number; existing: number; orphaned: number };
   files: { total: number; new: number; existing: number; noBinary: number; invalid: number };
+  shoppingLists?: { total: number; new: number; existing: number; invalid: number };
+  shoppingSections?: { total: number; new: number; existing: number; orphaned: number };
+  shoppingItems?: { total: number; new: number; existing: number; orphaned: number };
+  boards?: { total: number; new: number; existing: number; invalid: number };
+  boardColumns?: { total: number; new: number; existing: number; orphaned: number };
+  timeEntries?: { total: number; new: number; existing: number; invalid: number };
+  mailAccounts?: { total: number; imported: number; requiresPassword: number };
+}
+
+/** Count-only inventory of data in optional or legacy modules. Never includes record contents. */
+export interface LegacyDataReport {
+  links: number;
+  files: number;
+  boards: number;
+  boardColumns: number;
+  timeEntries: number;
+  runningTimeEntries: number;
+  mailAccounts: number;
+  shoppingLists: number;
+  shoppingItems: number;
+  tags: number;
+  githubConnected: boolean;
+  hasLegacyData: boolean;
 }
 
 export interface Webhook {
@@ -291,6 +330,8 @@ export interface FeedEvent {
   feedName: string;
   title: string;
   date: string;
+  /** Inclusive final day for multi-day external events; absent means date. */
+  endDate?: string;
   startTime?: string;
   endTime?: string;
   color: string;
@@ -638,6 +679,11 @@ export class CalApi {
 
   async deleteEntry(id: string): Promise<void> {
     await this.request<void>(`/entries/${id}`, { method: "DELETE" });
+  }
+
+  /** Skip one recurring-task occurrence; returns the materialized next series head. */
+  async skipEntry(id: string): Promise<Entry> {
+    return this.request<Entry>(`/entries/${id}/skip`, { method: "POST", body: {} });
   }
 
   async settings(): Promise<Settings> {
@@ -1093,6 +1139,13 @@ export class CalApi {
     timeline: number;
     files: number;
     filesSkipped: number;
+    shoppingLists?: number;
+    shoppingSections?: number;
+    shoppingItems?: number;
+    boards?: number;
+    boardColumns?: number;
+    timeEntries?: number;
+    mailAccountsRequirePassword?: number;
   }> {
     const response = await fetch(`${this.root}/restore`, {
       method: "POST",
@@ -1105,6 +1158,10 @@ export class CalApi {
       throw new Error(text || `Request failed: ${response.status}`);
     }
     return response.json();
+  }
+
+  async legacyReport(): Promise<LegacyDataReport> {
+    return this.request<LegacyDataReport>("/legacy/report");
   }
 
   // Dry-run a restore file: per-collection totals, new vs existing rows,
@@ -1241,6 +1298,7 @@ export interface FeedItem {
 export interface DashboardStats {
   tasksTotal: number;
   tasksDone: number;
+  overdueTasks: number;
   doneThisWeek: number;
   weekActivity: Record<string, number>;
   deadlines: Entry[];

@@ -3,11 +3,39 @@ import { Bookmark, Check, CheckSquare, ChevronRight, Plus, Save, Square, Trash2 
 import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "../components/PageHeader";
 import { allTags, groupTasks } from "../lib/entries";
-import { parseQuickAdd } from "../lib/quickadd";
+import { parseQuickAdd, type QuickAdd } from "../lib/quickadd";
 import { formatDayShort, todayIso } from "../lib/date";
 import { reportErr, usePlanner } from "../stores/planner";
 import { useUi } from "../stores/ui";
 import type { Entry } from "@cal/api-client";
+
+
+type QuickDraft = Omit<QuickAdd, "tags"> & { tagsText: string };
+
+const QUICK_RECURS: { value: NonNullable<QuickAdd["recur"]>; label: string }[] = [
+  { value: "none", label: "Does not repeat" },
+  { value: "daily", label: "Daily" },
+  { value: "weekly", label: "Weekly" },
+  { value: "monthly", label: "Monthly" },
+  { value: "yearly", label: "Yearly" },
+];
+
+const QUICK_REMINDS = [0, 5, 15, 30, 60, 1440];
+
+function reminderLabel(minutes: number): string {
+  if (minutes === 0) return "At start";
+  if (minutes < 60) return `${minutes} min before`;
+  if (minutes < 1440) {
+    const hours = minutes / 60;
+    return `${hours} hour${hours === 1 ? "" : "s"} before`;
+  }
+  const days = minutes / 1440;
+  return `${days} day${days === 1 ? "" : "s"} before`;
+}
+
+function quickTags(text: string): string[] {
+  return [...new Set(text.split(",").map((tag) => tag.trim()).filter(Boolean))];
+}
 
 function TaskRow({
   entry,
@@ -68,6 +96,7 @@ export function TasksPage() {
   const toast = usePlanner((state) => state.toast);
   const [tag, setTag] = useState<string>();
   const [quick, setQuick] = useState("");
+  const [quickDraft, setQuickDraft] = useState<QuickDraft | null>(null);
   const [showDone, setShowDone] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -109,17 +138,26 @@ export function TasksPage() {
   const groups = useMemo(() => groupTasks(tasks, today), [tasks, today]);
   const tags = useMemo(() => allTags(entries.filter((e) => e.type === "task")), [entries]);
 
-  async function addQuick() {
+  function reviewQuick() {
     const parsed = parseQuickAdd(quick);
     if (!parsed) return;
-    setQuick("");
+    const tags = [...new Set([...parsed.tags, ...(tag ? [tag] : [])])];
+    setQuickDraft({ ...parsed, tagsText: tags.join(", ") });
+  }
+
+  async function saveQuick() {
+    if (!quickDraft || !quickDraft.title.trim()) return;
     await createEntry({
-      title: parsed.title,
+      title: quickDraft.title.trim(),
       type: "task",
-      date: parsed.date,
-      startTime: parsed.startTime,
-      tags: [...parsed.tags, ...(tag ? [tag] : [])],
+      date: quickDraft.date,
+      startTime: quickDraft.startTime || undefined,
+      tags: quickTags(quickDraft.tagsText),
+      recur: quickDraft.recur ?? "none",
+      ...(quickDraft.startTime && quickDraft.remind !== undefined ? { remind: quickDraft.remind } : {}),
     });
+    setQuickDraft(null);
+    setQuick("");
   }
 
   function toggleSelect(id: string) {
@@ -178,11 +216,94 @@ export function TasksPage() {
           <input
             value={quick}
             onChange={(e) => setQuick(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && void addQuick()}
-            placeholder='Try "dentist fri 5pm #health", then Enter'
+            onKeyDown={(e) => e.key === "Enter" && reviewQuick()}
+            placeholder='Try "dentist fri 5pm every week remind 30m #health", then Enter'
             aria-label="Quick add task"
           />
         </div>
+        {quickDraft && (
+          <form
+            className="quick-draft"
+            data-testid="quick-add-draft"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void saveQuick();
+            }}
+          >
+            <div className="quick-draft-grid">
+              <label>
+                Title
+                <input
+                  value={quickDraft.title}
+                  onChange={(event) => setQuickDraft({ ...quickDraft, title: event.target.value })}
+                  aria-label="Quick add title"
+                />
+              </label>
+              <label>
+                Date
+                <input
+                  type="date"
+                  value={quickDraft.date}
+                  onChange={(event) => setQuickDraft({ ...quickDraft, date: event.target.value })}
+                  aria-label="Quick add date"
+                />
+              </label>
+              <label>
+                Time
+                <input
+                  type="time"
+                  value={quickDraft.startTime ?? ""}
+                  onChange={(event) => setQuickDraft({ ...quickDraft, startTime: event.target.value })}
+                  aria-label="Quick add time"
+                />
+              </label>
+              <label>
+                Repeat
+                <select
+                  value={quickDraft.recur ?? "none"}
+                  onChange={(event) => setQuickDraft({ ...quickDraft, recur: event.target.value as NonNullable<QuickAdd["recur"]> })}
+                  aria-label="Quick add repeat"
+                >
+                  {QUICK_RECURS.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Reminder
+                <select
+                  value={quickDraft.remind ?? ""}
+                  onChange={(event) => setQuickDraft({ ...quickDraft, remind: event.target.value === "" ? undefined : Number(event.target.value) })}
+                  aria-label="Quick add reminder"
+                  disabled={!quickDraft.startTime}
+                  title={quickDraft.startTime ? undefined : "Add a time before setting a reminder"}
+                >
+                  <option value="">No reminder</option>
+                  {[...new Set([...QUICK_REMINDS, ...(quickDraft.remind !== undefined ? [quickDraft.remind] : [])])].sort((a, b) => a - b).map((minutes) => (
+                    <option key={minutes} value={minutes}>{reminderLabel(minutes)}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Tags
+                <input
+                  value={quickDraft.tagsText}
+                  onChange={(event) => setQuickDraft({ ...quickDraft, tagsText: event.target.value })}
+                  aria-label="Quick add tags"
+                  placeholder="comma, separated"
+                />
+              </label>
+            </div>
+            <div className="quick-draft-actions">
+              <button type="button" className="btn btn-ghost btn-xs" onClick={() => setQuickDraft(null)}>
+                Cancel
+              </button>
+              <button type="submit" className="btn btn-primary btn-xs" disabled={!quickDraft.title.trim() || !quickDraft.date}>
+                Add task
+              </button>
+            </div>
+          </form>
+        )}
 
         {savedFilters.length > 0 && (
           <div className="tag-row">

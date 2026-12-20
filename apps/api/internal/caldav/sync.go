@@ -79,13 +79,19 @@ func (sy *Syncer) SyncAccount(ctx context.Context, userID string, a store.Caldav
 			keepUIDs = append(keepUIDs, uid)
 		}
 	}
+	loc := time.Local
+	if settings, err := sy.store.Settings(ctx, userID); err == nil && settings.Timezone != "" {
+		if loaded, err := time.LoadLocation(settings.Timezone); err == nil {
+			loc = loaded
+		}
+	}
 	for _, e := range local {
 		if !e.Dirty {
 			continue
 		}
 		uid := uidFor(e)
 		href := hrefFor(e)
-		ics := encodeEntry(e, uid)
+		ics := encodeEntry(e, uid, loc)
 		etag := ""
 		if e.ExternalETag != nil {
 			etag = *e.ExternalETag
@@ -153,7 +159,7 @@ func (sy *Syncer) preserveConflict(ctx context.Context, userID string, e store.E
 	tags := append(append([]string{}, e.Tags...), "conflict")
 	_, err := sy.store.CreateEntry(ctx, userID, store.EntryInput{
 		Title: e.Title + " (conflict)", Content: e.Content, Type: e.Type,
-		LinkURL: e.LinkURL, Date: e.Date,
+		LinkURL: e.LinkURL, Date: e.Date, EndDate: strOr(e.EndDate),
 		StartTime: strOr(e.StartTime), EndTime: strOr(e.EndTime),
 		Color: e.Color, Tags: tags, Recur: e.Recur, Remind: e.Remind,
 	})
@@ -207,8 +213,14 @@ func uidOf(ics string) string {
 	return ""
 }
 
-func encodeEntry(e store.Entry, uid string) string {
+func encodeEntry(e store.Entry, uid string, loc *time.Location) string {
 	d, _ := time.Parse(time.DateOnly, e.Date)
+	endDay := d
+	if e.EndDate != nil {
+		if parsed, err := time.Parse(time.DateOnly, *e.EndDate); err == nil {
+			endDay = parsed
+		}
+	}
 	ev := ical.Event{
 		UID:         uid,
 		Summary:     e.Title,
@@ -218,13 +230,14 @@ func encodeEntry(e store.Entry, uid string) string {
 	if e.StartTime == nil {
 		ev.AllDay = true
 		ev.Start = d
-		ev.End = d.AddDate(0, 0, 1)
+		ev.End = endDay.AddDate(0, 0, 1)
 	} else {
 		start, _ := time.Parse("15:04", *e.StartTime)
-		ev.Start = time.Date(d.Year(), d.Month(), d.Day(), start.Hour(), start.Minute(), 0, 0, time.Local)
+		ev.Start = time.Date(d.Year(), d.Month(), d.Day(), start.Hour(), start.Minute(), 0, 0, loc)
+		ev.TZ = loc
 		if e.EndTime != nil {
 			end, _ := time.Parse("15:04", *e.EndTime)
-			ev.End = time.Date(d.Year(), d.Month(), d.Day(), end.Hour(), end.Minute(), 0, 0, time.Local)
+			ev.End = time.Date(endDay.Year(), endDay.Month(), endDay.Day(), end.Hour(), end.Minute(), 0, 0, loc)
 		} else {
 			ev.End = ev.Start.Add(time.Hour)
 		}
@@ -244,6 +257,9 @@ func entryFrom(ev ical.Event) store.Entry {
 	e.Content = ev.Description
 	e.LinkURL = ev.URL
 	e.Date = ev.Start.Format(time.DateOnly)
+	if endDate := ical.InclusiveEnd(ev).Format(time.DateOnly); endDate > e.Date {
+		e.EndDate = &endDate
+	}
 	if !ev.AllDay {
 		s := ev.Start.Format("15:04")
 		e.StartTime = &s

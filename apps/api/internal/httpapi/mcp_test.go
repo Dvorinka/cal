@@ -64,3 +64,18 @@ func TestMCPShoppingParity(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPSeriesParity(t *testing.T) {
+	want := []string{"update_entry", "complete_task", "skip_occurrence"}
+	seen := map[string]bool{}
+	for _, tool := range mcpTools {
+		if name, _ := tool["name"].(string); name != "" {
+			seen[name] = true
+		}
+	}
+	for _, name := range want {
+		if !seen[name] {
+			t.Fatalf("tool %q not registered", name)
+		}
+	}
+}

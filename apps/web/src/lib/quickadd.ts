@@ -2,12 +2,15 @@
 // Understands weekday names, today/tomorrow, M/D dates, month names,
 // HH:MM / h(am|pm) times, and #tags. The remainder becomes the title.
 
+import type { Recur } from "@cal/api-client";
 import { iso } from "./date";
 
 export interface QuickAdd {
   title: string;
   date: string;
   startTime?: string;
+  recur?: Recur;
+  remind?: number;
   tags: string[];
 }
 
@@ -19,12 +22,33 @@ function toIso(d: Date): string {
   return iso(d);
 }
 
+
+function reminderMinutes(raw: string | undefined): number | undefined {
+  if (!raw) return undefined;
+  const match = /^(\d+)(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days)$/i.exec(raw);
+  if (!match) return undefined;
+  const value = Number(match[1]);
+  const unit = match[2].toLowerCase();
+  if (unit === "m" || unit.startsWith("min")) return value;
+  if (unit === "h" || unit.startsWith("hr") || unit.startsWith("hour")) return value * 60;
+  return value * 1440;
+}
+
+const EVERY_RECUR: Record<string, Recur> = {
+  day: "daily",
+  week: "weekly",
+  month: "monthly",
+  year: "yearly",
+};
+
 export function parseQuickAdd(input: string, today: Date = new Date()): QuickAdd | null {
   const tags: string[] = [];
   const words = input.trim().split(/\s+/).filter(Boolean);
   const kept: string[] = [];
   let date: string | undefined;
   let startTime: string | undefined;
+  let recur: Recur | undefined;
+  let remind: number | undefined;
   let nextWeek = false;
 
   for (let i = 0; i < words.length; i++) {
@@ -37,6 +61,46 @@ export function parseQuickAdd(input: string, today: Date = new Date()): QuickAdd
     }
     const nextWord = i + 1 < words.length ? words[i + 1].toLowerCase() : "";
     const nextIsDay = WEEKDAYS.includes(nextWord) || nextWord in DAY_ALIAS;
+    if ((word === "every" || word === "each") && nextWord in EVERY_RECUR) {
+      recur = EVERY_RECUR[nextWord];
+      i++;
+      continue;
+    }
+    if ((word === "every" || word === "each") && nextIsDay) {
+      recur = "weekly";
+      continue;
+    }
+    if (word === "daily" || word === "weekly" || word === "monthly" || word === "yearly") {
+      recur = word;
+      continue;
+    }
+    if (word === "remind" || word === "reminder") {
+      let offset = i + 1;
+      if (words[offset]?.toLowerCase() === "me") offset++;
+      if (words[offset]?.toLowerCase() === "at" && words[offset + 1]?.toLowerCase() === "start") {
+        remind = 0;
+        i = offset + 1;
+        continue;
+      }
+      let minutes = reminderMinutes(words[offset]);
+      let end = offset;
+      if (minutes === undefined && /^\d+$/.test(words[offset] ?? "")) {
+        minutes = reminderMinutes((words[offset] ?? "") + (words[offset + 1] ?? ""));
+        if (minutes !== undefined) end++;
+      }
+      if (minutes !== undefined) {
+        remind = minutes;
+        i = end;
+        if (words[i + 1]?.toLowerCase() === "before") i++;
+        continue;
+      }
+    }
+    const bareReminder = reminderMinutes(raw);
+    if (bareReminder !== undefined && nextWord === "before") {
+      remind = bareReminder;
+      i++;
+      continue;
+    }
     if (word === "next" && nextIsDay) {
       nextWeek = true;
       continue;
@@ -106,5 +170,8 @@ export function parseQuickAdd(input: string, today: Date = new Date()): QuickAdd
 
   const title = kept.join(" ").trim();
   if (!title) return null;
-  return { title, date: date ?? iso(today), startTime, tags };
+  const out: QuickAdd = { title, date: date ?? iso(today), startTime, tags };
+  if (recur) out.recur = recur;
+  if (remind !== undefined) out.remind = remind;
+  return out;
 }

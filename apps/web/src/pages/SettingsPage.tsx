@@ -1,4 +1,4 @@
-import type { Accent, AdminConfig, CarddavAccount, Country, NagerHoliday, RestorePreview, SessionInfo, User, Webhook } from "@cal/api-client";
+import type { Accent, AdminConfig, CarddavAccount, Country, LegacyDataReport, NagerHoliday, RestorePreview, SessionInfo, User, Webhook } from "@cal/api-client";
 import { Bell, BellOff, Copy, Download, FileText, LogOut, Plus, RefreshCw, Trash2, Upload, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
@@ -98,6 +98,7 @@ export function SettingsPage() {
   const [webhooks, setWebhooks] = useState<Webhook[]>([]);
   const [hookUrl, setHookUrl] = useState("");
   const [storage, setStorage] = useState<{ usedBytes: number; quotaBytes: number }>();
+  const [legacyReport, setLegacyReport] = useState<LegacyDataReport>();
   const [pushDevices, setPushDevices] = useState<{ id: string; label: string; endpoint: string }[]>([]);
   const [pwCurrent, setPwCurrent] = useState("");
   const [pwNext, setPwNext] = useState("");
@@ -122,6 +123,7 @@ export function SettingsPage() {
     void api.webhooks().then(setWebhooks).catch(reportErr("Could not load webhooks"));
     void api.googleStatus().then(setGoogle).catch(reportErr("Could not load Google status"));
     void api.storage().then(setStorage).catch(reportErr("Could not load storage"));
+    void api.legacyReport().then(setLegacyReport).catch(reportErr("Could not load legacy data report"));
     void api.pushSubscriptions().then(setPushDevices).catch(reportErr("Could not load push devices"));
     void api.carddavAccounts().then(setCdAccounts).catch(reportErr("Could not load addressbooks"));
     void api.namedayCountries().then(setNamedayCountries).catch(() => setNamedayCountries([]));
@@ -184,7 +186,43 @@ export function SettingsPage() {
     return counts;
   }, [entries]);
 
+  const legacyItems = useMemo(() => {
+    if (!legacyReport) return [];
+    const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+    const items: string[] = [];
+    if (legacyReport.boards > 0) {
+      items.push(`${plural(legacyReport.boards, "optional board")} (${plural(legacyReport.boardColumns, "column")})`);
+    }
+    if (legacyReport.links > 0) items.push(plural(legacyReport.links, "saved link"));
+    if (legacyReport.files > 0) items.push(plural(legacyReport.files, "file"));
+    if (legacyReport.timeEntries > 0) {
+      items.push(
+        `${plural(legacyReport.timeEntries, "time entry", "time entries")}${legacyReport.runningTimeEntries > 0 ? ` (${plural(legacyReport.runningTimeEntries, "running timer")})` : ""}`,
+      );
+    }
+    if (legacyReport.mailAccounts > 0) items.push(plural(legacyReport.mailAccounts, "mail account"));
+    if (legacyReport.shoppingLists > 0) {
+      items.push(`${plural(legacyReport.shoppingLists, "shopping list")} (${plural(legacyReport.shoppingItems, "item")})`);
+    }
+    if (legacyReport.tags > 0) items.push(plural(legacyReport.tags, "distinct tag"));
+    if (legacyReport.githubConnected) items.push("GitHub token connected");
+    return items;
+  }, [legacyReport]);
+
   const set = (patch: Partial<typeof settings>) => void updateSettings({ ...settings, ...patch });
+  const linksOn = moduleOn(settings, "links");
+  const githubOn = moduleOn(settings, "github");
+  const timeOn = moduleOn(settings, "time");
+  const showGithubSettings = githubOn || Boolean(settings.githubToken);
+  const showInvidiousSettings = linksOn || Boolean(settings.invidiousUrl);
+  const showLegacyIntegrations = showGithubSettings || showInvidiousSettings;
+  const sections = SECTIONS.filter((section) => !section.admin || user?.isAdmin).filter(
+    (section) => section.id !== "set-integrations" || showLegacyIntegrations,
+  );
+
+  useEffect(() => {
+    if (!linksOn && feedKind === "links") setFeedKind("calendar");
+  }, [linksOn, feedKind]);
 
   async function submitPassword() {
     setPwSaving(true);
@@ -355,7 +393,7 @@ export function SettingsPage() {
       <PageHeader title="Settings" />
       <div className="page-scroll settings-page">
         <nav className="settings-index" aria-label="Settings sections">
-          {SECTIONS.filter((section) => !section.admin || user?.isAdmin).map((section) => (
+          {sections.map((section) => (
             <a key={section.id} href={`#${section.id}`}>{section.label}</a>
           ))}
         </nav>
@@ -384,6 +422,18 @@ export function SettingsPage() {
                 <option value="month">Month</option>
                 <option value="week">Week</option>
                 <option value="day">Day</option>
+              </select>
+            </label>
+            <label className="field">
+              <span>Calendar density</span>
+              <select
+                className="select"
+                value={settings.calendarDensity ?? "standard"}
+                onChange={(e) => set({ calendarDensity: e.target.value as typeof settings.calendarDensity })}
+              >
+                <option value="comfortable">Comfortable</option>
+                <option value="standard">Standard</option>
+                <option value="compact">Compact</option>
               </select>
             </label>
             <div className="field">
@@ -451,50 +501,59 @@ export function SettingsPage() {
                 onChange={(e) => set({ city: e.target.value })}
               />
             </label>
-            <label className="field">
-              <span>Default hourly rate</span>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                className="input"
-                placeholder="$/h for billable timers"
-                value={settings.defaultRate ?? ""}
-                onChange={(e) => set({ defaultRate: e.target.value === "" ? undefined : Number(e.target.value) })}
-              />
-            </label>
+            {timeOn && (
+              <label className="field">
+                <span>Default hourly rate (legacy)</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  className="input"
+                  placeholder="$/h for billable timers"
+                  value={settings.defaultRate ?? ""}
+                  onChange={(e) => set({ defaultRate: e.target.value === "" ? undefined : Number(e.target.value) })}
+                />
+              </label>
+            )}
           </div>
         </section>
 
-        <section className="panel" id="set-integrations">
-          <h3>Integrations</h3>
-          <div className="settings-grid">
-            <label className="field">
-              <span>GitHub token</span>
-              <input
-                type="password"
-                className="input"
-                placeholder="Personal access token"
-                value={settings.githubToken ?? ""}
-                onChange={(e) => set({ githubToken: e.target.value })}
-              />
-            </label>
-            <label className="field">
-              <span>Invidious instance</span>
-              <input
-                type="url"
-                className="input"
-                placeholder="https://invidious.example"
-                value={settings.invidiousUrl ?? ""}
-                onChange={(e) => set({ invidiousUrl: e.target.value })}
-              />
-            </label>
-          </div>
-        </section>
+        {showLegacyIntegrations && (
+          <section className="panel" id="set-integrations">
+            <h3>Legacy integrations</h3>
+            <p className="panel-note">Temporary migration settings. These surfaces are leaving Cal.</p>
+            <div className="settings-grid">
+              {showGithubSettings && (
+                <label className="field">
+                  <span>GitHub token</span>
+                  <input
+                    type="password"
+                    className="input"
+                    placeholder="Personal access token"
+                    value={settings.githubToken ?? ""}
+                    onChange={(e) => set({ githubToken: e.target.value })}
+                  />
+                </label>
+              )}
+              {showInvidiousSettings && (
+                <label className="field">
+                  <span>Invidious instance</span>
+                  <input
+                    type="url"
+                    className="input"
+                    placeholder="https://invidious.example"
+                    value={settings.invidiousUrl ?? ""}
+                    onChange={(e) => set({ invidiousUrl: e.target.value })}
+                  />
+                </label>
+              )}
+            </div>
+          </section>
+        )}
 
         <section className="panel" id="set-workspaces">
           <h3>Workspaces</h3>
-          <p className="panel-note">Separate scopes for entries, files and time — Work, Personal, anything. Deleting a space returns its contents to Personal.</p>
+          <p className="panel-note">Separate scopes for entries and related data - Work, Personal, anything. Deleting a space returns its contents to Personal.</p>
           <ul className="check-list" style={{ marginBottom: 10 }}>
             {workspaces.map((w) => (
               <li key={w.id}>
@@ -533,34 +592,51 @@ export function SettingsPage() {
 
         <section className="panel" id="set-modules">
           <h3>Modules</h3>
-          <p className="panel-note">Turn off what you don't use — hidden from navigation, routes and search.</p>
-          <div className="module-grid">
-            {MODULES.map((m) => {
-              const on = moduleOn(settings, m.key);
-              return (
-                <button
-                  key={m.key}
-                  type="button"
-                  className={`module-toggle ${on ? "on" : ""}`}
-                  aria-pressed={on}
-                  title={m.hint}
-                  onClick={() => set({ modules: { ...settings.modules, [m.key]: !on } })}
-                >
-                  <span className="module-dot" />
-                  {m.label}
-                  <i>{on ? "on" : "off"}</i>
-                </button>
-              );
-            })}
-          </div>
+          <p className="panel-note">
+            Cal is calendar-first. Core modules default on, Boards are optional, and legacy modules default off
+            while their data migration is completed.
+          </p>
+          {([
+            ["core", "Calendar modules", "Dated commitments, day context, and people dates."],
+            ["optional", "Optional planning", "Useful only as a lens over calendar commitments."],
+            ["legacy", "Legacy modules", "Leaving the product. Re-enable only to export or migrate existing data."],
+          ] as const).map(([tier, title, note]) => (
+            <div key={tier} style={{ marginTop: 12 }}>
+              <h4 style={{ margin: "0 0 4px" }}>{title}</h4>
+              <p className="panel-note" style={{ marginBottom: 8 }}>{note}</p>
+              <div className="module-grid">
+                {MODULES.filter((m) => m.tier === tier).map((m) => {
+                  const on = moduleOn(settings, m.key);
+                  return (
+                    <button
+                      key={m.key}
+                      type="button"
+                      className={`module-toggle ${on ? "on" : ""}`}
+                      aria-pressed={on}
+                      title={m.hint}
+                      onClick={() => set({ modules: { ...settings.modules, [m.key]: !on } })}
+                    >
+                      <span className="module-dot" />
+                      {m.label}
+                      <i>{on ? "on" : "off"}</i>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </section>
 
         <section className="panel" id="set-feeds">
           <h3>Feeds</h3>
           <p className="panel-note">
-            Subscribe to iCalendar (.ics) or RSS/Atom URLs — Google Calendar's secret address,
-            iCloud public calendars, blog feeds. "To links" feeds (e.g. a YouTube channel's
-            <code>feeds/videos.xml</code>) save new items as link cards with thumbnails instead.
+            Subscribe to iCalendar (.ics) or RSS/Atom URLs that publish dated events - Google Calendar's
+            secret address or an iCloud public calendar.
+            {linksOn && (
+              <>
+                {" "}Legacy "to links" feeds save new items as link cards while that module remains enabled.
+              </>
+            )}
           </p>
           {feeds.map((feed) => (
             <div key={feed.id} className="feed-row">
@@ -590,7 +666,7 @@ export function SettingsPage() {
             />
             <select className="input feed-kind-select" value={feedKind} onChange={(e) => setFeedKind(e.target.value as "calendar" | "links")} aria-label="Feed kind">
               <option value="calendar">→ calendar</option>
-              <option value="links">→ links</option>
+              {linksOn && <option value="links">→ links</option>}
             </select>
             <button type="button" className="btn btn-primary" disabled={adding || !feedUrl.trim()} onClick={() => void submitFeed()}>
               <Plus size={14} /> Add
@@ -995,8 +1071,8 @@ export function SettingsPage() {
         <section className="panel" id="set-mcp">
           <h3>MCP / API access</h3>
           <p className="panel-note">
-            Cal exposes a Model Context Protocol endpoint so assistants (Claude, Devin, others) can read and
-            manage your planner. Token is full-access — keep it private.
+            Cal exposes a Model Context Protocol endpoint so assistants can read and manage calendar
+            objects. Legacy tools still appear until backend pruning lands. Token is full-access - keep it private.
           </p>
           <div className="token-row">
             <code className="token">{settings.apiToken}</code>
@@ -1058,8 +1134,8 @@ export function SettingsPage() {
         <section className="panel" id="set-data">
           <h3>Your data</h3>
           <p className="panel-note">
-            {stats.task} tasks ({stats.done} done), {stats.event} events, {stats.note} notes, {stats.link}{" "}
-            links — stored in your own database. Take them with you any time.
+            {stats.task} tasks ({stats.done} done), {stats.event} events, {stats.note} notes
+            {stats.link > 0 ? `, ${stats.link} legacy links` : ""} - stored in your own database. Take them with you any time.
           </p>
           {storage && (
             <p className="panel-note">
@@ -1067,16 +1143,45 @@ export function SettingsPage() {
               {(storage.quotaBytes / 1048576).toFixed(0)} MB used.
             </p>
           )}
+          {legacyReport && (
+            <div className="legacy-report" data-testid="legacy-report">
+              <div className="legacy-report-head">
+                <strong>Legacy data report</strong>
+                <span className="meta-chip">{legacyItems.length === 0 ? "clear" : `${legacyItems.length} areas`}</span>
+              </div>
+              <p className="panel-note">
+                {legacyItems.length === 0
+                  ? "No optional board or legacy module data found. This account is ready for the calendar-only direction."
+                  : "Before legacy modules disappear, this is what still exists locally. Export first; boards are optional and can stay."}
+              </p>
+              {legacyItems.length > 0 && (
+                <div className="legacy-report-chips" aria-label="Legacy data counts">
+                  {legacyItems.map((item) => (
+                    <span className="meta-chip" key={item}>{item}</span>
+                  ))}
+                </div>
+              )}
+              <p className="panel-note">
+                Exports include board definitions and time entries. Mail accounts are metadata-only - passwords are
+                never exported, so reconnect them manually in the replacement mail app.
+              </p>
+            </div>
+          )}
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <a className="btn btn-secondary" href="/api/export" download>
               <Download size={14} /> Export (JSON)
             </a>
             <a className="btn btn-secondary" href="/api/export?format=zip" download>
-              <Download size={14} /> Export + files (zip)
+              <Download size={14} /> Export + attachments (zip)
             </a>
             <a className="btn btn-secondary" href="/api/agenda?days=7" target="_blank" rel="noreferrer">
               <FileText size={14} /> Week agenda (markdown)
             </a>
+            {timeOn && (
+              <a className="btn btn-secondary" href="/api/time/export" download>
+                <Download size={14} /> Legacy time CSV
+              </a>
+            )}
             <input
               ref={restoreRef}
               type="file"
@@ -1132,6 +1237,24 @@ export function SettingsPage() {
                     {restorePlan.preview.files.noBinary > 0 && ` (${restorePlan.preview.files.noBinary} skipped — no binary in archive)`}
                   </li>
                 )}
+                {(restorePlan.preview.shoppingLists?.total ?? 0) > 0 && (
+                  <li>
+                    {restorePlan.preview.shoppingLists?.new ?? 0} legacy shopping lists, {restorePlan.preview.shoppingItems?.new ?? 0} items
+                  </li>
+                )}
+                {(restorePlan.preview.boards?.total ?? 0) > 0 && (
+                  <li>
+                    {restorePlan.preview.boards?.new ?? 0} boards, {restorePlan.preview.boardColumns?.new ?? 0} columns
+                  </li>
+                )}
+                {(restorePlan.preview.timeEntries?.total ?? 0) > 0 && (
+                  <li>{restorePlan.preview.timeEntries?.new ?? 0} time entries</li>
+                )}
+                {(restorePlan.preview.mailAccounts?.total ?? 0) > 0 && (
+                  <li>
+                    {restorePlan.preview.mailAccounts?.total ?? 0} mail accounts exported as metadata only - passwords are not restored
+                  </li>
+                )}
               </ul>
               <div style={{ display: "flex", gap: 8 }}>
                 <button
@@ -1140,7 +1263,9 @@ export function SettingsPage() {
                   onClick={() => {
                     const file = restorePlan.file;
                     setRestorePlan(null);
-                    void restore(file);
+                    void restore(file).finally(() => {
+                      void api.legacyReport().then(setLegacyReport).catch(reportErr("Could not reload legacy data report"));
+                    });
                   }}
                 >
                   Restore
@@ -1152,9 +1277,10 @@ export function SettingsPage() {
             </div>
           )}
           <p className="panel-note" style={{ marginTop: 10 }}>
-            JSON carries everything except upload binaries; the zip adds them. A restore merges — data already
-            present is kept, missing pieces come back (accepts .json or .zip). The server also writes a nightly
-            backup to <code>DATA_DIR/backups/</code> (14 days kept).
+            JSON carries settings, entries, people, shopping lists, board definitions, time entries, mail account
+            metadata and file metadata; the zip adds upload binaries. Mail passwords are never exported. A restore
+            merges - data already present is kept, missing pieces come back (accepts .json or .zip). The server also
+            writes a nightly backup to <code>DATA_DIR/backups/</code> (14 days kept).
           </p>
         </section>
 

@@ -35,25 +35,25 @@ export function TopBar({ weekStart }: { weekStart: WeekStartPref }) {
       )}
       <span className="spacer" />
       <div className="nav-group">
-        <button type="button" className="icon-btn" aria-label="Previous" onClick={() => shift(-1)}>
+        <button type="button" className="icon-btn" aria-label="Previous period" title="Previous period (left arrow)" onClick={() => shift(-1)}>
           <ChevronLeft size={17} />
         </button>
-        <button type="button" className="btn btn-secondary" onClick={goToday}>
+        <button type="button" className="btn btn-secondary" title="Today (T)" onClick={goToday}>
           Today
         </button>
-        <button type="button" className="icon-btn" aria-label="Next" onClick={() => shift(1)}>
+        <button type="button" className="icon-btn" aria-label="Next period" title="Next period (right arrow)" onClick={() => shift(1)}>
           <ChevronRight size={17} />
         </button>
       </div>
       <div className="seg" role="group" aria-label="Calendar view">
         {VIEWS.map(({ value, label, icon: Icon }) => (
-          <button key={value} type="button" className={view === value ? "active" : ""} onClick={() => setView(value)}>
+          <button key={value} type="button" aria-label={label} className={view === value ? "active" : ""} title={`${label} view (${value === "month" ? "1" : value === "week" ? "2" : "3"})`} onClick={() => setView(value)}>
             <Icon size={13} />
             <span className="lbl">{label}</span>
           </button>
         ))}
       </div>
-      <button type="button" className="icon-btn hide-sm" aria-label="Search" onClick={openPalette}>
+      <button type="button" className="icon-btn hide-sm" aria-label="Search" title="Search (/)" onClick={openPalette}>
         <Search size={16} />
       </button>
     </header>

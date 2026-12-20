@@ -1,5 +1,5 @@
 #!/bin/sh
-# Cal — self-hosted planner. Downloads the compose stack, generates a .env,
+# Cal - self-hosted calendar. Downloads the compose stack, generates a .env,
 # and brings it up.
 #
 #   curl -fsSL https://raw.githubusercontent.com/Dvorinka/cal/main/install.sh | sh

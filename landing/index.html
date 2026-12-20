@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Cal — a quiet self-hosted planner</title>
-  <meta name="description" content="Cal is a self-hosted calendar, tasks, notes and time-tracking app. One Docker container, embedded Postgres, your data on your machine." />
+  <title>Cal - a quiet self-hosted calendar</title>
+  <meta name="description" content="Cal is a self-hosted personal calendar for events, dated tasks, day notes and people dates. One Docker container, embedded Postgres, your data on your machine." />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <style>
     @font-face {
@@ -162,7 +162,7 @@
     .install-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
     .inst {
       background: var(--bg-2); border: 1px solid var(--line);
-      border-radius: var(--radius); padding: 24px;
+      border-radius: var(--radius); padding: 24px; min-width: 0;
     }
     .inst h3 { font-family: var(--serif); font-size: 20px; font-weight: 560; margin-bottom: 6px; }
     .inst p { color: var(--text-3); font-size: 13.5px; margin-bottom: 14px; }
@@ -228,8 +228,9 @@
       <div class="kicker">self-hosted · one container · your data</div>
       <h1>Your day,<br /><em>quietly</em> organized.</h1>
       <p class="lede">
-        Cal is a calendar, tasks, notes, links, files, boards, time tracking
-        and mail — in one calm place that runs on your own hardware.
+        Cal is a focused personal calendar: events, dated tasks, day notes,
+        people dates, reminders and open sync - in one calm place that runs
+        on your own hardware.
       </p>
       <div class="install">
         <span class="dim"># runs in one container, embedded Postgres included</span><br />
@@ -243,28 +244,28 @@
   </div>
 
   <div class="wrap shot">
-    <img src="/assets/screenshot-month.png" alt="Cal — month view" />
+    <img src="/assets/screenshot-month.png" alt="Cal - month view" />
     <div class="cap">month view · dark theme</div>
   </div>
 
   <section id="features">
     <div class="wrap">
-      <div class="sec-kicker">Everything in one place</div>
-      <h2>One app instead of six subscriptions.</h2>
+      <div class="sec-kicker">Calendar first</div>
+      <h2>One calendar, done properly.</h2>
       <p class="sec-sub">
-        Every module can be toggled per workspace — keep it minimal or turn it
-        into a full workbench.
+        Cal is deliberately not an everything app. It keeps the pieces that
+        belong together: time, commitments, context and important dates.
       </p>
       <div class="features">
-        <div class="feat"><span class="tag">calendar</span><h3>Month, week, day</h3><p>Drag-and-drop, recurrence with exceptions, external iCal feeds, holidays, and a per-user default view.</p></div>
-        <div class="feat"><span class="tag">tasks</span><h3>Natural quick-add</h3><p>Type <em>“dentist fri 5pm #health”</em> — Cal parses the date, time and tags. Saved filters and dependencies included.</p></div>
-        <div class="feat"><span class="tag">notes</span><h3>Notes &amp; wikilinks</h3><p>Markdown notes that pin context to a day, link to each other, and live on the calendar too.</p></div>
-        <div class="feat"><span class="tag">boards</span><h3>Kanban boards</h3><p>Columns, drag &amp; drop, tracked-minutes chips, and public share links with view or edit tiers.</p></div>
-        <div class="feat"><span class="tag">time</span><h3>Time tracking</h3><p>One running timer, manual entries, billable rates, tags, and CSV/JSON export — solidtime-style.</p></div>
-        <div class="feat"><span class="tag">mail</span><h3>Mail built in</h3><p>IMAP read/flags/delete and SMTP send with attachments — works with Gmail, Fastmail, or your own Dovecot.</p></div>
-        <div class="feat"><span class="tag">links &amp; files</span><h3>Links, files, feeds</h3><p>Link unfurling with thumbnails, file uploads with share links, and RSS/YouTube channel feeds.</p></div>
+        <div class="feat"><span class="tag">calendar</span><h3>Month, week, day</h3><p>Drag-and-drop, recurring entries, reminders, holidays, external calendars and a per-user default view.</p></div>
+        <div class="feat"><span class="tag">today</span><h3>Today agenda</h3><p>Timed events, dated tasks, overdue work, notes and people dates meet in one calm daily plan.</p></div>
+        <div class="feat"><span class="tag">tasks</span><h3>Dated commitments</h3><p>Type <em>"dentist fri 5pm #health"</em> - Cal parses the date, time and tags. Tasks stay tied to days, not a project-management suite.</p></div>
+        <div class="feat"><span class="tag">notes</span><h3>Notes with a date</h3><p>Markdown notes and journals attach context to a day and sit beside the schedule they belong to.</p></div>
+        <div class="feat"><span class="tag">people</span><h3>People dates</h3><p>Birthdays, anniversaries and namedays surface on the calendar, in Today and in reminders.</p></div>
+        <div class="feat"><span class="tag">boards</span><h3>Optional planning lens</h3><p>Kanban boards remain available as an off-by-default lens over dated tasks. They are not the product's center.</p></div>
+        <div class="feat"><span class="tag">sync</span><h3>Open calendar sync</h3><p>ICS import/export and subscriptions, two-way CalDAV, read-only Google Calendar and CardDAV people dates.</p></div>
         <div class="feat"><span class="tag">everywhere</span><h3>Web, desktop, Android</h3><p>PWA in any browser, a Wails desktop app for Linux/Windows/macOS, and an Android app with a home-screen agenda widget.</p></div>
-        <div class="feat"><span class="tag">interop</span><h3>Open by design</h3><p>ICS export, CalDAV/CardDAV, webhooks, an MCP endpoint for AI tools, and a JSON export of everything.</p></div>
+        <div class="feat"><span class="tag">interop</span><h3>Open by design</h3><p>JSON export, nightly backups, webhooks, calendar-scoped automation and no lock-in formats.</p></div>
       </div>
     </div>
   </section>
@@ -273,7 +274,7 @@
     <div class="wrap">
       <div class="sec-kicker">Install</div>
       <h2>Running in under a minute.</h2>
-      <p class="sec-sub">Pick whichever fits — the container is the simplest path.</p>
+      <p class="sec-sub">Pick whichever fits - the container is the simplest path.</p>
       <div class="install-grid">
         <div class="inst">
           <h3>Docker</h3>
@@ -287,7 +288,7 @@
         </div>
         <div class="inst">
           <h3>Desktop</h3>
-          <p>Linux, Windows and macOS builds with embedded Postgres — double-click and go.</p>
+          <p>Linux, Windows and macOS builds with embedded Postgres - double-click and go.</p>
           <pre><a href="https://github.com/Dvorinka/cal/releases">github.com/Dvorinka/cal/releases</a></pre>
         </div>
         <div class="inst">
@@ -304,26 +305,26 @@
       <div class="private">
         <div>
           <div class="sec-kicker">Private by default</div>
-          <h2>Your data never leaves your machine.</h2>
+          <h2>Your data stays under your control.</h2>
           <p>
-            Cal embeds Postgres inside the same process — no cloud account, no
-            analytics, no third-party calls. Everything lives in one volume you
-            control, back up, or carry away.
+            Cal embeds Postgres inside the same process - no required cloud
+            account, no analytics, no vendor-controlled sync service. Everything
+            lives in one volume you control, back up, or carry away.
           </p>
         </div>
         <ul>
-          <li><b>Embedded Postgres</b> — zero external services required</li>
-          <li><b>One /data volume</b> — trivial to back up or move</li>
-          <li><b>No telemetry</b> — nothing phones home</li>
-          <li><b>Full export</b> — JSON dump of entries + settings anytime</li>
-          <li><b>MIT licensed</b> — read it, fork it, keep it</li>
+          <li><b>Embedded Postgres</b> - zero external services required</li>
+          <li><b>One /data volume</b> - trivial to back up or move</li>
+          <li><b>No telemetry</b> - nothing phones home</li>
+          <li><b>Portable export</b> - JSON and zip exports anytime</li>
+          <li><b>MIT licensed</b> - read it, fork it, keep it</li>
         </ul>
       </div>
     </div>
   </section>
 
   <div class="wrap shot">
-    <img src="/assets/screenshot-week-dark.png" alt="Cal — week view" />
+    <img src="/assets/screenshot-week-dark.png" alt="Cal - week view" />
     <div class="cap">week view · dark theme</div>
   </div>
 

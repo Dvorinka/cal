@@ -48,6 +48,37 @@ describe("parseQuickAdd", () => {
     expect(parseQuickAdd("release 9/25", thursday)?.date).toBe("2026-09-25");
   });
 
+
+  it("parses recurrence and reminders", () => {
+    expect(parseQuickAdd("water plants fri 7am every week remind 30m #home", thursday)).toEqual({
+      title: "water plants",
+      date: "2026-09-11",
+      startTime: "07:00",
+      recur: "weekly",
+      remind: 30,
+      tags: ["home"],
+    });
+    expect(parseQuickAdd("take vitamins every day remind me 15 minutes before", thursday)).toMatchObject({
+      title: "take vitamins",
+      recur: "daily",
+      remind: 15,
+    });
+    expect(parseQuickAdd("standup every monday 9am 1h before", thursday)).toMatchObject({
+      title: "standup",
+      recur: "weekly",
+      startTime: "09:00",
+      remind: 60,
+    });
+    expect(parseQuickAdd("renew passport yearly remind 1d", thursday)).toMatchObject({
+      recur: "yearly",
+      remind: 1440,
+    });
+  });
+
+  it("parses an at-start reminder", () => {
+    expect(parseQuickAdd("call bank tomorrow remind at start", thursday)).toMatchObject({ remind: 0 });
+  });
+
   it("empty input returns null", () => {
     expect(parseQuickAdd("   ", thursday)).toBeNull();
     expect(parseQuickAdd("fri", thursday)).toBeNull();

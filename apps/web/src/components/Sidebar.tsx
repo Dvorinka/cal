@@ -1,9 +1,9 @@
-import { Bot, CalendarDays, ChevronLeft, ChevronRight, Flame, FolderOpen, GitPullRequest as GithubIcon, Hash, Link2, ListChecks, Mail, Plug, Plus, Search, Settings2, ShoppingCart, StickyNote, Sun, Timer as TimerIcon, Trash2, Kanban, Users } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Flame, FolderOpen, GitPullRequest as GithubIcon, Hash, Link2, ListChecks, Mail, Plug, Plus, Search, Settings2, ShoppingCart, StickyNote, Sun, Timer as TimerIcon, Trash2, Kanban, Users } from "lucide-react";
 import { TimerPill } from "./TimerPill";
 import { useEffect, useMemo, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { addMonths, fromIso, iso, monthMatrix, todayIso, weekdayNames, type WeekStartPref } from "../lib/date";
-import { moduleOn, type ModuleKey } from "../lib/modules";
+import { moduleForEntryType, moduleOn, type ModuleKey } from "../lib/modules";
 import { usePlanner } from "../stores/planner";
 import { useUi } from "../stores/ui";
 
@@ -30,7 +30,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
     ],
   },
   {
-    label: "Library",
+    label: "Context",
     items: [
       { to: "/notes", label: "Notes", icon: StickyNote, module: "notes" },
       { to: "/links", label: "Links", icon: Link2, module: "links" },
@@ -40,12 +40,11 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
     ],
   },
   {
-    label: "Connect",
+    label: "Sync",
     items: [
       { to: "/mail", label: "Mail", icon: Mail, module: "mail" },
       { to: "/github", label: "GitHub", icon: GithubIcon, module: "github" },
       { to: "/connections", label: "Connections", icon: Plug },
-      { to: "/agent", label: "Agents", icon: Bot },
     ],
   },
 ];
@@ -56,6 +55,7 @@ function MiniMonth({ weekStart }: { weekStart: WeekStartPref }) {
   const closeSidebar = useUi((state) => state.closeSidebar);
   const navigate = useNavigate();
   const entries = usePlanner((state) => state.entries);
+  const settings = usePlanner((state) => state.settings);
   const [cursor, setCursor] = useState(() => fromIso(selectedDate));
   const today = todayIso();
 
@@ -71,9 +71,13 @@ function MiniMonth({ weekStart }: { weekStart: WeekStartPref }) {
   const names = useMemo(() => weekdayNames(weekStart, "narrow"), [weekStart]);
   const counts = useMemo(() => {
     const map = new Map<string, number>();
-    for (const entry of entries) map.set(entry.date, (map.get(entry.date) ?? 0) + 1);
+    for (const entry of entries) {
+      const module = moduleForEntryType(entry.type);
+      if (module && !moduleOn(settings, module)) continue;
+      map.set(entry.date, (map.get(entry.date) ?? 0) + 1);
+    }
     return map;
-  }, [entries]);
+  }, [entries, settings]);
 
   return (
     <div className="mini-month">
@@ -177,6 +181,10 @@ export function Sidebar() {
     for (const entry of entries) map[entry.type] = (map[entry.type] ?? 0) + 1;
     return map;
   }, [entries]);
+  const filters = FILTERS.filter(({ type }) => {
+    const module = moduleForEntryType(type);
+    return !module || moduleOn(settings, module);
+  });
 
   return (
     <>
@@ -195,6 +203,7 @@ export function Sidebar() {
         <button
           type="button"
           className="btn btn-primary new-btn"
+          title="New entry (C)"
           onClick={() => {
             closeSidebar();
             openCreate(selectedDate);
@@ -241,9 +250,9 @@ export function Sidebar() {
           })}
         </nav>
 
-        <div className="side-label">Lists</div>
+        <div className="side-label">Entry types</div>
         <div className="filter-list">
-          {FILTERS.map(({ type, label, color }) => (
+          {filters.map(({ type, label, color }) => (
             <button
               key={type}
               type="button"
@@ -289,7 +298,7 @@ export function Sidebar() {
 
         <MiniMonth weekStart={settings.weekStart} />
 
-        <TimerPill />
+        {moduleOn(settings, "time") && <TimerPill />}
 
         <div className="sidebar-footer">
           <NavLink to="/trash" className="icon-btn" aria-label="Trash" onClick={closeSidebar}>

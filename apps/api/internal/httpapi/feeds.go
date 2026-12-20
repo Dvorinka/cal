@@ -26,6 +26,7 @@ type feedEvent struct {
 	FeedName  string  `json:"feedName"`
 	Title     string  `json:"title"`
 	Date      string  `json:"date"`
+	EndDate   *string `json:"endDate,omitempty"`
 	StartTime *string `json:"startTime,omitempty"`
 	EndTime   *string `json:"endTime,omitempty"`
 	Color     string  `json:"color"`
@@ -258,6 +259,9 @@ func (s *Server) feedEvents(c *gin.Context) {
 				fe.StartTime = &start
 				fe.EndTime = &end
 			}
+			if endDate := ical.InclusiveEnd(e).Format(time.DateOnly); endDate > fe.Date {
+				fe.EndDate = &endDate
+			}
 			out = append(out, fe)
 		}
 	}
@@ -292,6 +296,9 @@ func (s *Server) importICS(c *gin.Context) {
 		if !e.AllDay {
 			input.StartTime = e.Start.Format("15:04")
 			input.EndTime = e.End.Format("15:04")
+		}
+		if endDate := ical.InclusiveEnd(e).Format(time.DateOnly); endDate > input.Date {
+			input.EndDate = endDate
 		}
 		if e.AlarmMin != nil {
 			input.Remind = e.AlarmMin
